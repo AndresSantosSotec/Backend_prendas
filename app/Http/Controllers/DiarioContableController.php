@@ -6,6 +6,7 @@ use App\Models\Contabilidad\CtbDiario;
 use App\Models\Contabilidad\CtbMovimiento;
 use App\Models\Contabilidad\CtbTipoPoliza;
 use App\Models\Moneda;
+use App\Models\Sucursal;
 use App\Services\ContabilidadAutomaticaService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -185,12 +186,24 @@ class DiarioContableController extends Controller
             ], 422);
         }
 
+        $sucursalId = $this->resolverSucursalId(
+            $request,
+            isset($validated['sucursal_id']) ? (int) $validated['sucursal_id'] : null,
+            $user
+        );
+
+        if (!$sucursalId) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo determinar la sucursal para la partida contable. Seleccione una sucursal o verifique que exista al menos una sucursal activa.',
+            ], 422);
+        }
+
         try {
             DB::beginTransaction();
 
             $tipoPoliza = CtbTipoPoliza::findOrFail($validated['tipo_poliza_id']);
             $codigoPoliza = $tipoPoliza->codigo ?? 'PD';
-            $sucursalId = $validated['sucursal_id'] ?? ($user?->sucursal_id ?? null);
             $numeroComprobante = $this->contabilidadService->generarNumeroComprobante($codigoPoliza, $sucursalId);
             $monedaId = Moneda::where('codigo', config('contabilidad.moneda_defecto', 'GTQ'))->first()?->id ?? 1;
 
@@ -532,5 +545,37 @@ class DiarioContableController extends Controller
         $filename = 'partida-' . $cleanComprobante . '.pdf';
 
         return $pdf->download($filename);
+    }
+
+    /**
+     * Resolver la sucursal efectiva para registrar una partida contable.
+     * Prioridad: sucursal enviada en el payload -> scope/header de sucursal activa
+     * -> sucursal asignada al usuario -> primera sucursal activa del sistema.
+     */
+    private function resolverSucursalId(Request $request, ?int $sucursalIdExplicita, $user): ?int
+    {
+        $candidatos = [
+            $sucursalIdExplicita,
+            $request->input('_sucursal_scope'),
+            $request->header('X-Sucursal-Activa'),
+            $request->header('X-Sucursal-Id'),
+            $user?->sucursal_id,
+        ];
+
+        foreach ($candidatos as $candidato) {
+            if ($candidato === null || $candidato === '' || !is_numeric($candidato)) {
+                continue;
+            }
+
+            $id = (int) $candidato;
+            if ($id > 0 && Sucursal::whereKey($id)->exists()) {
+                return $id;
+            }
+        }
+
+        $fallback = Sucursal::where('activa', true)->orderBy('id')->value('id')
+            ?? Sucursal::orderBy('id')->value('id');
+
+        return $fallback ? (int) $fallback : null;
     }
 }
