@@ -16,6 +16,12 @@ use Exception;
 class ContabilidadAutomaticaService
 {
     /**
+     * El día a día siempre contabiliza, esté o no el interruptor del .env.
+     * La importación histórica lo apaga para no fabricar pólizas de datos ya migrados.
+     */
+    public static bool $registrarOperaciones = true;
+
+    /**
      * Registrar asiento contable a partir de una operación
      *
      * @param string $tipoOperacion Tipo de operación (credito_desembolso, venta_contado, etc)
@@ -24,14 +30,13 @@ class ContabilidadAutomaticaService
      */
     public function registrarAsiento(string $tipoOperacion, array $datos): ?CtbDiario
     {
-        // Verificar si la contabilidad automática está habilitada
-        if (!config('contabilidad.auto_asientos', true)) {
-            Log::info("Contabilidad automática deshabilitada para: {$tipoOperacion}");
+        if (!self::$registrarOperaciones) {
             return null;
         }
 
         try {
             DB::beginTransaction();
+            $this->asegurarCatalogoMinimo();
 
             // 1. Control de idempotencia: evitar duplicar asiento para la misma operación activa
             $existente = $this->buscarAsientoExistente($tipoOperacion, $datos);
@@ -52,14 +57,18 @@ class ContabilidadAutomaticaService
             $parametrizaciones = $this->obtenerParametrizaciones($tipoOperacion, $datos['sucursal_id'] ?? null);
 
             if ($parametrizaciones->isNotEmpty()) {
-                // Crear los movimientos según parametrización configurada
                 $this->crearMovimientosDesdeParametrizacion($diario, $parametrizaciones, $datos);
             } else {
-                // Fallback automático con la nomenclatura contable estándar
                 $this->crearMovimientosFallback($diario, $tipoOperacion, $datos);
             }
 
-            // 4. Verificar que cuadre estrictamente (Debe = Haber)
+            // Si la parametrización no cuadra (plan de cuentas distinto al que
+            // esperaba el cálculo), se rehacen las líneas con el fallback.
+            if (!$this->asientoCuadra($diario)) {
+                CtbMovimiento::where('diario_id', $diario->id)->delete();
+                $this->crearMovimientosFallback($diario, $tipoOperacion, $datos);
+            }
+
             $diarioFresh = $diario->fresh(['movimientos']);
             $totalDebe = round((float) $diarioFresh->movimientos->sum('debe'), 2);
             $totalHaber = round((float) $diarioFresh->movimientos->sum('haber'), 2);
@@ -191,6 +200,10 @@ class ContabilidadAutomaticaService
     private function crearMovimientosDesdeParametrizacion(CtbDiario $diario, $parametrizaciones, array $datos): void
     {
         foreach ($parametrizaciones as $param) {
+            if (!$param->cuenta_contable_id) {
+                continue;
+            }
+
             $monto = $this->calcularMontoParametrizado($param, $datos);
 
             if ($monto <= 0) {
@@ -220,31 +233,33 @@ class ContabilidadAutomaticaService
 
         switch ($op) {
             case 'credito_desembolso':
-                if ($mov === 'debe') {
-                    if (str_starts_with($codigoCuenta, '1101.02.002')) {
-                        return (float) ($datos['monto_intereses'] ?? 0);
-                    }
-                    return (float) ($datos['monto_capital'] ?? $datos['monto_desembolsado'] ?? $datos['monto'] ?? 0);
+                $rol = $this->rolCuenta($codigoCuenta, (string) ($param->descripcion ?? ''));
+                $capital = (float) ($datos['monto_capital'] ?? $datos['monto_desembolsado'] ?? $datos['monto'] ?? 0);
+                $desembolsado = (float) ($datos['monto_desembolsado'] ?? $datos['monto_capital'] ?? $datos['monto'] ?? 0);
+                if ($rol === 'intereses_por_cobrar') {
+                    return (float) ($datos['monto_intereses'] ?? 0);
                 }
-                // Haber (caja o banco)
-                return (float) ($datos['monto_desembolsado'] ?? $datos['monto_capital'] ?? $datos['monto'] ?? 0);
+                if ($rol === 'caja' || $rol === 'banco') {
+                    return $desembolsado;
+                }
+                return $capital;
 
             case 'credito_pago':
             case 'credito_pago_completo':
-                if ($mov === 'debe') {
+                $rol = $this->rolCuenta($codigoCuenta, (string) ($param->descripcion ?? ''));
+                if ($mov === 'debe' || $rol === 'caja' || $rol === 'banco') {
                     return (float) ($datos['monto_total'] ?? $datos['monto'] ?? 0);
                 }
-                // Haber desglose
-                if (str_starts_with($codigoCuenta, '1101.02.001')) { // Capital
+                if ($rol === 'cartera') {
                     return (float) ($datos['monto_capital'] ?? $datos['capital'] ?? 0);
                 }
-                if (str_starts_with($codigoCuenta, '4101.01')) { // Interés
+                if ($rol === 'intereses' || $rol === 'intereses_por_cobrar') {
                     return (float) ($datos['monto_interes'] ?? $datos['monto_intereses'] ?? $datos['interes'] ?? 0);
                 }
-                if (str_starts_with($codigoCuenta, '4101.02')) { // Mora
+                if ($rol === 'mora') {
                     return (float) ($datos['monto_mora'] ?? $datos['mora'] ?? 0);
                 }
-                if (str_starts_with($codigoCuenta, '4101.03')) { // Comisiones / Otros
+                if ($rol === 'comisiones') {
                     return (float) ($datos['otros_cargos'] ?? $datos['gastos_totales'] ?? 0);
                 }
                 return (float) ($datos['monto'] ?? 0);
@@ -278,19 +293,35 @@ class ContabilidadAutomaticaService
                 return (float) ($datos['monto'] ?? 0);
 
             case 'venta_contado':
-                return (float) ($datos['total'] ?? $datos['monto'] ?? 0);
+                $rol = $this->rolCuenta($codigoCuenta, (string) ($param->descripcion ?? ''));
+                $total = (float) ($datos['total'] ?? $datos['monto'] ?? 0);
+                if ($rol === 'inventario') {
+                    return (float) ($datos['costo'] ?? 0);
+                }
+                if ($rol === 'caja' || $rol === 'banco' || $rol === 'ventas') {
+                    return $total;
+                }
+                return 0;
 
             case 'venta_enganche':
             case 'venta_credito_enganche':
-                if ($mov === 'debe') {
-                    if (str_starts_with($codigoCuenta, '1101.01')) { // Caja
-                        return (float) ($datos['enganche'] ?? $datos['total_pagado'] ?? 0);
-                    }
-                    if (str_starts_with($codigoCuenta, '1101.02')) { // Crédito por cobrar (saldo)
-                        return (float) ($datos['saldo_financiar'] ?? 0);
-                    }
+                $rol = $this->rolCuenta($codigoCuenta, (string) ($param->descripcion ?? ''));
+                $enganche = (float) ($datos['enganche'] ?? $datos['monto_efectivo'] ?? $datos['total_pagado'] ?? 0);
+                $saldo = (float) ($datos['saldo_financiar'] ?? $datos['monto_credito'] ?? 0);
+                $total = (float) ($datos['total'] ?? $datos['monto_total'] ?? ($enganche + $saldo));
+                if ($rol === 'caja' || $rol === 'banco') {
+                    return $mov === 'debe' ? $enganche : 0;
                 }
-                return (float) ($datos['total'] ?? 0);
+                if ($rol === 'cartera') {
+                    return $mov === 'debe' ? ($saldo > 0 ? $saldo : max(0, $total - $enganche)) : 0;
+                }
+                if ($rol === 'ventas') {
+                    return $total;
+                }
+                if ($rol === 'inventario') {
+                    return (float) ($datos['costo'] ?? 0);
+                }
+                return 0;
 
             case 'venta_abono':
             case 'venta_credito_abono':
@@ -498,10 +529,169 @@ class ContabilidadAutomaticaService
         ]);
     }
 
+    /**
+     * Si la base no tiene el plan ni las pólizas, las crea para que la
+     * partida sí pueda guardarse. Si ya existen (11101001 o 1101.01.001), no toca nada.
+     */
+    private function asegurarCatalogoMinimo(): void
+    {
+        foreach ([
+            'PI' => 'Póliza de Ingresos',
+            'PE' => 'Póliza de Egresos',
+            'PD' => 'Póliza de Diario',
+        ] as $codigo => $nombre) {
+            CtbTipoPoliza::firstOrCreate(
+                ['codigo' => $codigo],
+                ['nombre' => $nombre, 'activo' => true, 'requiere_aprobacion' => false]
+            );
+        }
+
+        $cuentas = [
+            ['11101001', 'Caja General', 'activo', 'deudora'],
+            ['11102001', 'Bancos', 'activo', 'deudora'],
+            ['11201001', 'Clientes créditos', 'activo', 'deudora'],
+            ['11201002', 'Intereses por cobrar', 'activo', 'deudora'],
+            ['11301001', 'Inventario de mercadería', 'activo', 'deudora'],
+            ['41101001', 'Intereses sobre préstamos', 'ingreso', 'acreedora'],
+            ['41101002', 'Papelería y comisiones', 'ingreso', 'acreedora'],
+            ['41101005', 'Mora', 'ingreso', 'acreedora'],
+            ['41202001', 'Ventas', 'ingreso', 'acreedora'],
+        ];
+
+        foreach ($cuentas as [$codigo, $nombre, $tipo, $naturaleza]) {
+            if ($this->obtenerCuentaPorCodigo($codigo)) {
+                continue;
+            }
+
+            CtbNomenclatura::create([
+                'codigo_cuenta' => $codigo,
+                'nombre_cuenta' => $nombre,
+                'tipo' => $tipo,
+                'naturaleza' => $naturaleza,
+                'nivel' => 5,
+                'acepta_movimientos' => true,
+                'requiere_auxiliar' => false,
+                'categoria_flujo' => 'operacion',
+                'estado' => true,
+            ]);
+        }
+    }
+
+    private function asientoCuadra(CtbDiario $diario): bool
+    {
+        $diario->load('movimientos');
+        $debe = round((float) $diario->movimientos->sum('debe'), 2);
+        $haber = round((float) $diario->movimientos->sum('haber'), 2);
+
+        return $diario->movimientos->count() >= 2 && abs($debe - $haber) < 0.01;
+    }
+
+    /**
+     * Identifica el papel de la cuenta en los dos planes que usa el sistema:
+     * 11101001 (nomenclatura cargada en la base) y 1101.01.001 (plan anterior).
+     */
+    private function rolCuenta(string $codigo, string $descripcion = ''): string
+    {
+        $desc = mb_strtolower($descripcion);
+        $plano = str_replace('.', '', $codigo);
+
+        if (str_contains($desc, 'interes') && str_contains($desc, 'cobrar')) {
+            return 'intereses_por_cobrar';
+        }
+        if (str_contains($desc, 'inventario') || str_contains($desc, 'mercader')) {
+            return 'inventario';
+        }
+        if (str_contains($desc, 'banco') || str_contains($desc, 'bóveda') || str_contains($desc, 'boveda')) {
+            return 'banco';
+        }
+        if (str_contains($desc, 'caja') || str_contains($desc, 'efectivo')) {
+            return 'caja';
+        }
+        if (str_contains($desc, 'venta')) {
+            return 'ventas';
+        }
+        if (str_contains($desc, 'mora')) {
+            return 'mora';
+        }
+        if (str_contains($desc, 'papeler') || str_contains($desc, 'comision') || str_contains($desc, 'servicio')) {
+            return 'comisiones';
+        }
+        if (str_contains($desc, 'interes')) {
+            return 'intereses';
+        }
+        if (str_contains($desc, 'cartera') || str_contains($desc, 'por cobrar') || str_contains($desc, 'capital')) {
+            return 'cartera';
+        }
+
+        if (str_starts_with($plano, '11201002') || str_starts_with($plano, '110102002')) {
+            return 'intereses_por_cobrar';
+        }
+        if (str_starts_with($plano, '11201003') || str_starts_with($plano, '110102003')) {
+            return 'comisiones';
+        }
+        if (str_starts_with($plano, '11201') || str_starts_with($plano, '110102')) {
+            return 'cartera';
+        }
+        if (str_starts_with($plano, '11301') || str_starts_with($plano, '110103')) {
+            return 'inventario';
+        }
+        if (str_starts_with($plano, '11102') || str_starts_with($plano, '110101003')) {
+            return 'banco';
+        }
+        if (str_starts_with($plano, '11101') || str_starts_with($plano, '110101')) {
+            return 'caja';
+        }
+        if (str_starts_with($plano, '41101005') || str_starts_with($plano, '410102')) {
+            return 'mora';
+        }
+        if (str_starts_with($plano, '41101002') || str_starts_with($plano, '410103')) {
+            return 'comisiones';
+        }
+        if (str_starts_with($plano, '41101001') || str_starts_with($plano, '410101')) {
+            return 'intereses';
+        }
+        if (str_starts_with($plano, '412') || str_starts_with($plano, '410104') || str_starts_with($plano, '410104')) {
+            return 'ventas';
+        }
+
+        return 'otro';
+    }
+
     private function obtenerCuentaPorCodigo(string $codigo): ?CtbNomenclatura
     {
-        return CtbNomenclatura::where('codigo_cuenta', $codigo)->first()
-            ?? CtbNomenclatura::where('codigo_cuenta', 'like', $codigo . '%')->first();
+        $alias = [
+            '11101001' => ['1101.01.001', '1101.01'],
+            '1101.01.001' => ['11101001'],
+            '11102001' => ['1101.01.003'],
+            '1101.01.003' => ['11102001'],
+            '11201001' => ['1101.02.001'],
+            '1101.02.001' => ['11201001'],
+            '11201002' => ['1101.02.002'],
+            '1101.02.002' => ['11201002'],
+            '11201003' => ['1101.02.003'],
+            '1101.02.003' => ['11201003'],
+            '11301001' => ['1101.03.002', '1101.03.001'],
+            '1101.03.002' => ['11301001'],
+            '41101001' => ['4101.01'],
+            '4101.01' => ['41101001'],
+            '41101005' => ['4101.02'],
+            '4101.02' => ['41101005'],
+            '41101002' => ['4101.03'],
+            '4101.03' => ['41101002'],
+            '41202001' => ['4101.04'],
+            '4101.04' => ['41202001'],
+            '5101' => ['6101', '5101.01'],
+            '6101' => ['5101'],
+        ];
+
+        foreach (array_merge([$codigo], $alias[$codigo] ?? []) as $candidato) {
+            $cuenta = CtbNomenclatura::where('codigo_cuenta', $candidato)->first();
+            if ($cuenta) {
+                return $cuenta;
+            }
+        }
+
+        return CtbNomenclatura::where('codigo_cuenta', 'like', $codigo . '%')->first();
     }
 
     /**

@@ -611,9 +611,11 @@ class MigracionService
             'archivo_ruta' => $filePath,
         ]);
 
-        // Evitar inundar auditoría en carga masiva
+        // Evitar inundar auditoría en carga masiva.
+        // Los pagos, compras y ventas históricos no deben fabricar pólizas nuevas.
         Cliente::$auditarDeshabilitado = true;
         Prenda::$auditarDeshabilitado = true;
+        ContabilidadAutomaticaService::$registrarOperaciones = false;
 
         // Asegurar sucursal/categorías mínimas antes de importar (CrediPrendas limpia)
         $this->asegurarCatalogosMigracion($userId);
@@ -732,6 +734,7 @@ class MigracionService
         } finally {
             Cliente::$auditarDeshabilitado = false;
             Prenda::$auditarDeshabilitado = false;
+            ContabilidadAutomaticaService::$registrarOperaciones = true;
         }
     }
 

@@ -1042,7 +1042,9 @@ class ContabilidadController extends Controller
 
         return response()->json([
             'success' => true,
-            'contabilidad_activa' => $config['auto_asientos'],
+            'contabilidad_activa' => true,
+            'registro_siempre_activo' => true,
+            'mensaje' => 'Las operaciones del día generan su póliza aunque CONTABILIDAD_AUTO_ASIENTOS esté en false.',
             'configuracion' => $config,
             'resumen_base_datos' => [
                 'total_cuentas_nomenclatura' => $cuentasCount,

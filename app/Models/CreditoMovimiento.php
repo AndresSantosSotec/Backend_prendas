@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Services\ContabilidadService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -19,23 +18,15 @@ class CreditoMovimiento extends Model
     {
         // Generar asiento contable automático después de crear el movimiento
         static::created(function ($movimiento) {
-            // Solo generar asiento si está habilitado en configuración
-            if (!config('contabilidad.auto_asientos', false)) {
+            if (!\App\Services\ContabilidadAutomaticaService::$registrarOperaciones) {
                 return;
             }
 
-            // Verificar si el tipo de operación está habilitado
             $tipoOperacion = null;
 
             if ($movimiento->esDesembolso()) {
-                if (!config('contabilidad.auto_asientos_por_operacion.desembolso_credito', false)) {
-                    return;
-                }
                 $tipoOperacion = 'desembolso_credito';
             } elseif ($movimiento->esPago()) {
-                if (!config('contabilidad.auto_asientos_por_operacion.pago_credito', false)) {
-                    return;
-                }
                 $tipoOperacion = 'pago_credito';
             }
 
@@ -45,14 +36,34 @@ class CreditoMovimiento extends Model
             }
 
             try {
-                $service = app(ContabilidadService::class);
-                $asiento = $service->generarAsientoAutomatico($movimiento, $tipoOperacion);
+                $service = app(\App\Services\ContabilidadAutomaticaService::class);
+                $payload = [
+                    'sucursal_id' => $movimiento->sucursal_id,
+                    'usuario_id' => $movimiento->usuario_id,
+                    'credito_prendario_id' => $movimiento->credito_prendario_id,
+                    'movimiento_credito_id' => $movimiento->id,
+                    'monto' => $movimiento->monto_total,
+                    'monto_total' => $movimiento->monto_total,
+                    'monto_capital' => $movimiento->capital,
+                    'monto_desembolsado' => $movimiento->capital,
+                    'monto_interes' => $movimiento->interes,
+                    'monto_intereses' => $movimiento->interes,
+                    'monto_mora' => $movimiento->mora,
+                    'numero_documento' => $movimiento->numero_recibo ?? $movimiento->numero_movimiento,
+                    'glosa' => $movimiento->concepto ?: ($tipoOperacion === 'desembolso_credito'
+                        ? 'Desembolso de crédito'
+                        : 'Pago de crédito'),
+                    'fecha_documento' => $movimiento->fecha_movimiento,
+                    'forma_pago' => $movimiento->forma_pago,
+                ];
+                $tipoAsiento = $tipoOperacion === 'desembolso_credito' ? 'credito_desembolso' : 'credito_pago';
+                $asiento = $service->registrarAsiento($tipoAsiento, $payload);
 
-                if (config('contabilidad.log_asientos', true)) {
+                if ($asiento && config('contabilidad.log_asientos', true)) {
                     Log::info("Asiento contable generado automáticamente", [
                         'movimiento_id' => $movimiento->id,
                         'asiento_id' => $asiento->id,
-                        'tipo_operacion' => $tipoOperacion,
+                        'tipo_operacion' => $tipoAsiento,
                         'numero_comprobante' => $asiento->numero_comprobante,
                     ]);
                 }

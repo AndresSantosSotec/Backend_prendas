@@ -27,12 +27,7 @@ class Compra extends Model
     {
         // Generar asiento contable automático después de crear la compra
         static::created(function ($compra) {
-            // Solo generar asiento si está habilitado en configuración
-            if (!config('contabilidad.auto_asientos', false)) {
-                return;
-            }
-
-            if (!config('contabilidad.auto_asientos_por_operacion.compra_directa', false)) {
+            if (!\App\Services\ContabilidadAutomaticaService::$registrarOperaciones) {
                 return;
             }
 

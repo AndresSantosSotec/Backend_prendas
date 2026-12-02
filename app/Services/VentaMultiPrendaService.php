@@ -281,7 +281,7 @@ class VentaMultiPrendaService
 
         // INTEGRACIÓN CON CONTABILIDAD — solo para ventas pagadas al contado (falla silenciosamente)
         try {
-            if ($tipoVenta === 'contado' && config('contabilidad.auto_asientos_por_operacion.venta_prenda', false)) {
+            if ($tipoVenta === 'contado') {
                 $this->generarAsientoContable($venta);
             }
         } catch (\Exception $e) {

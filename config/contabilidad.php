@@ -12,27 +12,25 @@ return [
     */
 
     /**
-     * Habilitar generación automática de asientos contables
-     *
-     * true = Los asientos se generan automáticamente desde las operaciones
-     * false = Los asientos deben crearse manualmente
+     * Siempre activo. No lee el .env: si alguien pone
+     * CONTABILIDAD_AUTO_ASIENTOS=false, la póliza igual se registra.
      */
-    'auto_asientos' => env('CONTABILIDAD_AUTO_ASIENTOS', true),
+    'auto_asientos' => true,
 
     /**
-     * Configuración de asientos automáticos por tipo de operación
+     * Cada operación del día contabiliza, sin interruptor por tipo.
      */
     'auto_asientos_por_operacion' => [
-        'desembolso_credito' => env('CONTABILIDAD_AUTO_DESEMBOLSO', true),
-        'pago_credito' => env('CONTABILIDAD_AUTO_PAGO', true),
-        'venta_prenda' => env('CONTABILIDAD_AUTO_VENTA', true),
-        'compra_directa' => env('CONTABILIDAD_AUTO_COMPRA', true),
+        'desembolso_credito' => true,
+        'pago_credito' => true,
+        'venta_prenda' => true,
+        'compra_directa' => true,
     ],
 
     /**
      * Requiere aprobación de asientos antes de registrarlos
      */
-    'requiere_aprobacion' => env('CONTABILIDAD_REQUIERE_APROBACION', true),
+    'requiere_aprobacion' => false,
 
     /**
      * Código de moneda por defecto
@@ -40,29 +38,27 @@ return [
     'moneda_defecto' => env('CONTABILIDAD_MONEDA', 'GTQ'),
 
     /**
-     * Cuentas contables por defecto para operaciones automáticas
-     * IMPORTANTE: Estos códigos deben existir en ctb_nomenclatura
+     * Cuentas del plan cargado en la base (nomenclatura 11101001…).
+     * El servicio también acepta el plan anterior (1101.01.001) si esa
+     * base todavía lo tiene. No dependen del .env.
      */
     'cuentas' => [
-        // ACTIVOS
-        'caja' => '1101.01.001',
-        'caja_general' => '1101.01.001',
-        'bancos' => '1101.01.003',
-        'creditos_por_cobrar' => '1101.02.001',
-        'intereses_por_cobrar' => '1101.02.002',
-        'mora_por_cobrar' => '1101.02.003',
-        'inventario_prendas_custodia' => '1101.03.001',
-        'inventario_prendas_venta' => '1101.03.002',
+        'caja' => '11101001',
+        'caja_general' => '11101001',
+        'bancos' => '11102001',
+        'creditos_por_cobrar' => '11201001',
+        'intereses_por_cobrar' => '11201002',
+        'mora_por_cobrar' => '11201003',
+        'inventario_prendas_custodia' => '11301001',
+        'inventario_prendas_venta' => '11301001',
 
-        // INGRESOS
-        'ventas' => '4101.04',
-        'ingresos_intereses' => '4101.01',
-        'ingresos_mora' => '4101.02',
-        'ingresos_comisiones' => '4101.03',
-        'ingresos_venta_prendas' => '4101.04',
+        'ventas' => '41202001',
+        'ingresos_intereses' => '41101001',
+        'ingresos_mora' => '41101005',
+        'ingresos_comisiones' => '41101002',
+        'ingresos_venta_prendas' => '41202001',
 
-        // COSTOS
-        'costo_prendas_vendidas' => '6101',
+        'costo_prendas_vendidas' => '5101',
     ],
 
     /**

@@ -21,11 +21,7 @@ class Venta extends Model
     protected static function booted()
     {
         static::created(function ($venta) {
-            if (!config('contabilidad.auto_asientos', false)) {
-                return;
-            }
-
-            if (!config('contabilidad.auto_asientos_por_operacion.venta_prenda', false)) {
+            if (!\App\Services\ContabilidadAutomaticaService::$registrarOperaciones) {
                 return;
             }
 
