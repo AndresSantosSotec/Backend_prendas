@@ -827,6 +827,28 @@ class CreditoPrendarioController extends Controller
 
             DB::commit();
 
+            // Registrar asiento contable automático del desembolso al crear crédito vigente
+            try {
+                $montoContable = (float) ($credito->monto_aprobado ?? $credito->monto_solicitado ?? 0);
+                if ($montoContable > 0) {
+                    $this->contabilidadService->registrarAsiento('credito_desembolso', [
+                        'sucursal_id' => $credito->sucursal_id,
+                        'usuario_id' => Auth::id() ?? $credito->cajero_id,
+                        'monto' => $montoContable,
+                        'monto_capital' => $montoContable,
+                        'monto_desembolsado' => $montoContable,
+                        'forma_desembolso' => $formaDesembolso,
+                        'credito_prendario_id' => $credito->id,
+                        'numero_documento' => $credito->numero_credito,
+                        'glosa' => "Desembolso crédito #{$credito->numero_credito} - " . ($credito->cliente->nombres ?? ''),
+                        'fecha_documento' => $credito->fecha_desembolso ?? now(),
+                        'fecha_contabilizacion' => now()->toDateString(),
+                    ]);
+                }
+            } catch (\Exception $contError) {
+                Log::warning('Error al registrar asiento contable al crear crédito: ' . $contError->getMessage());
+            }
+
             try {
                 $creditoFormateado = $this->formatCredito(
                     $credito->fresh(['cliente', 'sucursal', 'prendas.categoriaProducto', 'planPagos', 'gastos'])
