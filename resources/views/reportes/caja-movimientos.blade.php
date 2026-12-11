@@ -66,28 +66,35 @@
         .resumen {
             margin-top: 20px;
             background: #f5f5f5;
-            padding: 12px;
+            padding: 10px 12px;
             border: 2px solid #000;
         }
-        .resumen-row {
-            overflow: hidden;
-            margin-bottom: 8px;
+        .resumen-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 0;
+        }
+        .resumen-table td {
+            border: none;
+            background: transparent;
             padding: 4px 0;
             font-size: 10px;
-        }
-        .resumen-row span:first-child {
-            float: left;
             font-weight: bold;
         }
-        .resumen-row span:last-child {
-            float: right;
-            font-weight: bold;
-        }
-        .resumen-row.total {
+        .resumen-table tr.total td {
             border-top: 2px solid #000;
-            padding-top: 10px;
-            margin-top: 10px;
+            padding-top: 8px;
             font-size: 11px;
+        }
+        .header-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 0;
+        }
+        .header-table td {
+            border: none;
+            background: transparent;
+            padding: 4px;
         }
         .footer {
             margin-top: 20px;
@@ -109,7 +116,7 @@
 </head>
 <body>
         <div class="header" style="border:none; padding-bottom: 10px; border-bottom: 1px solid #ccc; margin-bottom: 15px;">
-        <table width="100%">
+        <table class="header-table" width="100%">
             <tr>
                 <td width="25%" style="text-align: left; vertical-align: middle;">
                     @include('pdf.partials.logo', ['height' => '60px'])
@@ -182,18 +189,20 @@
     </table>
 
     <div class="resumen">
-        <div class="resumen-row">
-            <span>Total Ingresos:</span>
-            <span class="ingreso">Q {{ number_format($totalIngresos, 2) }}</span>
-        </div>
-        <div class="resumen-row">
-            <span>Total Egresos:</span>
-            <span class="egreso">Q {{ number_format($totalEgresos, 2) }}</span>
-        </div>
-        <div class="resumen-row total">
-            <span>Saldo Neto:</span>
-            <span>Q {{ number_format($saldoNeto, 2) }}</span>
-        </div>
+        <table class="resumen-table">
+            <tr>
+                <td>Total Ingresos:</td>
+                <td style="text-align: right;" class="ingreso">Q {{ number_format($totalIngresos, 2) }}</td>
+            </tr>
+            <tr>
+                <td>Total Egresos:</td>
+                <td style="text-align: right;" class="egreso">Q {{ number_format($totalEgresos, 2) }}</td>
+            </tr>
+            <tr class="total">
+                <td>Saldo Neto:</td>
+                <td style="text-align: right;">Q {{ number_format($saldoNeto, 2) }}</td>
+            </tr>
+        </table>
     </div>
 
     <div class="footer">
