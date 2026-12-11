@@ -116,13 +116,14 @@
                 </td>
                 <td width="50%" style="text-align: center; vertical-align: middle;">
                     <h1>Reporte de Movimientos de Caja</h1>
-        <p>{{ $caja->id }} - {{ \Carbon\Carbon::parse($caja->fecha_apertura)->format('d/m/Y') }}</p>
+        <p>@if($caja) Caja #{{ $caja->id }} - {{ \Carbon\Carbon::parse($caja->fecha_apertura)->format('d/m/Y') }} @else Reporte General @endif</p>
                 </td>
                 <td width="25%"></td>
             </tr>
         </table>
     </div>
 
+    @if($caja)
     <div class="info-caja">
         <div class="info-row">
             <span><strong>Usuario:</strong> {{ $caja->user->name ?? 'N/A' }}</span>
@@ -141,6 +142,7 @@
             @endif
         </div>
     </div>
+    @endif
 
     <table>
         <thead>

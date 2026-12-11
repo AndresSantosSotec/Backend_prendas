@@ -11,12 +11,23 @@ use Illuminate\Support\Facades\Auth;
 
 class ReporteCajaController extends Controller
 {
+    private function puedeVerReportesCaja(): bool
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return false;
+        }
+
+        return $user->hasPermission('caja', 'gestionar_cajas')
+            || ($user->hasPermission('caja', 'ver_movimientos') && $user->hasPermission('reportes', 'exportar'));
+    }
+
     /**
      * Obtener reporte de movimientos de caja (Excel/JSON)
      */
     public function reporteMovimientos(Request $request)
     {
-        if (!Auth::user()->hasPermission('caja', 'gestionar_cajas')) {
+        if (!$this->puedeVerReportesCaja()) {
             return response()->json(['error' => 'No autorizado'], 403);
         }
 
@@ -62,7 +73,7 @@ class ReporteCajaController extends Controller
      */
     public function consolidado(Request $request)
     {
-        if (!Auth::user()->hasPermission('caja', 'gestionar_cajas')) {
+        if (!$this->puedeVerReportesCaja()) {
             return response()->json(['error' => 'No autorizado'], 403);
         }
 
@@ -152,7 +163,7 @@ class ReporteCajaController extends Controller
      */
     public function reportePDF(Request $request)
     {
-        if (!Auth::user()->hasPermission('caja', 'gestionar_cajas')) {
+        if (!$this->puedeVerReportesCaja()) {
             return response()->json(['error' => 'No autorizado'], 403);
         }
 
@@ -160,6 +171,8 @@ class ReporteCajaController extends Controller
             'caja_id' => 'nullable|exists:caja_apertura_cierres,id',
             'fecha_desde' => 'nullable|date',
             'fecha_hasta' => 'nullable|date',
+            'fecha_inicio' => 'nullable|date',
+            'fecha_fin' => 'nullable|date',
         ]);
 
         // Si se envía caja_id específico
@@ -185,12 +198,14 @@ class ReporteCajaController extends Controller
 
         // Si se envían fechas, generar reporte por rango
         $query = MovimientoCaja::with(['user', 'caja']);
+        $fechaDesde = $request->fecha_desde ?? $request->fecha_inicio;
+        $fechaHasta = $request->fecha_hasta ?? $request->fecha_fin;
 
-        if ($request->fecha_desde) {
-            $query->whereDate('created_at', '>=', $request->fecha_desde);
+        if ($fechaDesde) {
+            $query->whereDate('created_at', '>=', $fechaDesde);
         }
-        if ($request->fecha_hasta) {
-            $query->whereDate('created_at', '<=', $request->fecha_hasta);
+        if ($fechaHasta) {
+            $query->whereDate('created_at', '<=', $fechaHasta);
         }
         if ($request->sucursal_id) {
             $query->whereHas('caja', function ($q) use ($request) {
@@ -204,8 +219,8 @@ class ReporteCajaController extends Controller
 
         // Obtener la primera caja relacionada para el template
         $caja = CajaAperturaCierre::with(['user'])
-            ->when($request->fecha_desde, fn($q) => $q->whereDate('fecha_apertura', '>=', $request->fecha_desde))
-            ->when($request->fecha_hasta, fn($q) => $q->whereDate('fecha_apertura', '<=', $request->fecha_hasta))
+            ->when($fechaDesde, fn($q) => $q->whereDate('fecha_apertura', '>=', $fechaDesde))
+            ->when($fechaHasta, fn($q) => $q->whereDate('fecha_apertura', '<=', $fechaHasta))
             ->first();
 
         $data = [
@@ -227,7 +242,7 @@ class ReporteCajaController extends Controller
      */
     public function consolidadoPDF(Request $request)
     {
-        if (!Auth::user()->hasPermission('caja', 'gestionar_cajas')) {
+        if (!$this->puedeVerReportesCaja()) {
             return response()->json(['error' => 'No autorizado'], 403);
         }
 
