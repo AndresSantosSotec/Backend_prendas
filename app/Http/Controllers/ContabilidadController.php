@@ -432,22 +432,33 @@ class ContabilidadController extends Controller
     /**
      * Generar PDF del libro diario
      */
-    public function libroDiarioPdf(Request $request)
+    private function obtenerAsientosLibroDiario(Request $request): array
     {
         $fechaInicio = $request->input('fecha_inicio', date('Y-m-01'));
         $fechaFin = $request->input('fecha_fin', date('Y-m-d'));
         $sucursalId = $request->input('sucursal_id');
+        $tipoPolizaId = $request->input('tipo_poliza_id');
+        $estado = $request->input('estado');
 
         $query = CtbDiario::with([
             'tipoPoliza:id,codigo,nombre',
             'sucursal:id,nombre',
             'movimientos.cuentaContable:id,codigo_cuenta,nombre_cuenta'
         ])
-        ->where('estado', '!=', 'anulado')
         ->whereBetween('fecha_contabilizacion', [$fechaInicio, $fechaFin]);
+
+        if ($estado && $estado !== 'todos') {
+            $query->where('estado', $estado);
+        } else {
+            $query->where('estado', '!=', 'anulado');
+        }
 
         if ($sucursalId) {
             $query->where('sucursal_id', $sucursalId);
+        }
+
+        if ($tipoPolizaId) {
+            $query->where('tipo_poliza_id', $tipoPolizaId);
         }
 
         $asientos = $query
@@ -455,8 +466,7 @@ class ContabilidadController extends Controller
             ->orderBy('numero_comprobante')
             ->get();
 
-        // Calcular totales por asiento
-        $asientos->transform(function($asiento) {
+        $asientos->transform(function ($asiento) {
             $asiento->total_debe = $asiento->movimientos->sum('debe');
             $asiento->total_haber = $asiento->movimientos->sum('haber');
             return $asiento;
@@ -464,8 +474,15 @@ class ContabilidadController extends Controller
 
         $totalGeneral = [
             'debe' => $asientos->sum('total_debe'),
-            'haber' => $asientos->sum('total_haber')
+            'haber' => $asientos->sum('total_haber'),
         ];
+
+        return [$asientos, $totalGeneral, $fechaInicio, $fechaFin];
+    }
+
+    public function libroDiarioPdf(Request $request)
+    {
+        [$asientos, $totalGeneral, $fechaInicio, $fechaFin] = $this->obtenerAsientosLibroDiario($request);
 
         $pdf = Pdf::loadView('reportes.contabilidad.libro-diario', [
             'asientos' => $asientos,
@@ -477,6 +494,71 @@ class ContabilidadController extends Controller
         ]);
 
         return $pdf->download('libro-diario-' . $fechaInicio . '-' . $fechaFin . '.pdf');
+    }
+
+    public function libroDiarioExcel(Request $request)
+    {
+        [$asientos, $totalGeneral, $fechaInicio, $fechaFin] = $this->obtenerAsientosLibroDiario($request);
+
+        $filename = 'libro-diario-' . $fechaInicio . '-' . $fechaFin . '.csv';
+        $headers = [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+        ];
+
+        $callback = function () use ($asientos, $totalGeneral) {
+            $file = fopen('php://output', 'w');
+            // BOM UTF-8 para compatibilidad con Excel
+            fprintf($file, chr(0xEF) . chr(0xBB) . chr(0xBF));
+
+            fputcsv($file, [
+                'Fecha',
+                'Comprobante',
+                'Tipo Póliza',
+                'No. Documento',
+                'Glosa / Concepto',
+                'Código Cuenta',
+                'Cuenta Contable',
+                'Detalle',
+                'Debe',
+                'Haber',
+                'Estado',
+            ]);
+
+            foreach ($asientos as $asiento) {
+                $fecha = $asiento->fecha_contabilizacion
+                    ? \Carbon\Carbon::parse($asiento->fecha_contabilizacion)->format('d/m/Y')
+                    : '';
+                $tipoPoliza = $asiento->tipoPoliza->codigo ?? '';
+
+                foreach ($asiento->movimientos as $mov) {
+                    fputcsv($file, [
+                        $fecha,
+                        $asiento->numero_comprobante,
+                        $tipoPoliza,
+                        $asiento->numero_documento ?? '',
+                        $asiento->glosa ?? '',
+                        $mov->cuentaContable->codigo_cuenta ?? '',
+                        $mov->cuentaContable->nombre_cuenta ?? '',
+                        $mov->detalle ?? '',
+                        number_format((float) $mov->debe, 2, '.', ''),
+                        number_format((float) $mov->haber, 2, '.', ''),
+                        $asiento->estado ?? '',
+                    ]);
+                }
+            }
+
+            fputcsv($file, [
+                '', '', '', '', '', '', '', 'TOTAL GENERAL',
+                number_format((float) $totalGeneral['debe'], 2, '.', ''),
+                number_format((float) $totalGeneral['haber'], 2, '.', ''),
+                '',
+            ]);
+
+            fclose($file);
+        };
+
+        return response()->stream($callback, 200, $headers);
     }
 
     /**

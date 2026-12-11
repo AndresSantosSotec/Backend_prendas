@@ -557,6 +557,7 @@ Route::prefix('v1')->group(function () {
 
             // Reportes PDF
             Route::get('/libro-diario/pdf', [ContabilidadController::class, 'libroDiarioPdf']);
+            Route::get('/libro-diario/excel', [ContabilidadController::class, 'libroDiarioExcel']);
 
             // Estado de Resultados
             Route::get('/estado-resultados', [ContabilidadController::class, 'estadoResultados']);
