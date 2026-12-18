@@ -37,6 +37,7 @@ class Permission extends Model
                     'creditos.editar_mora' => 'Permite modificar tasa de mora, tipo y monto fijo al configurar créditos prendarios',
                     'creditos.anular_movimiento' => 'Permite anular pagos y movimientos de créditos prendarios con reversión automática',
                     'caja.anular_movimiento' => 'Permite anular movimientos manuales y transacciones de caja',
+                    'caja.editar_fecha_apertura' => 'Permite seleccionar una fecha personalizada al aperturar caja',
                     'boveda.anular_movimiento' => 'Permite anular movimientos y transferencias de bóveda',
                     'boveda.forzar_eliminar' => 'Permite forzar la eliminación de bóvedas con saldo o movimientos recientes bajo confirmación explícita (acción destructiva)',
                     'simulador.editar_tasa_interes' => 'Permite modificar la tasa de interés % en el simulador',
@@ -65,7 +66,7 @@ class Permission extends Model
         'refrendos' => ['ver', 'validar', 'calcular', 'procesar'],
         'prendas' => ['ver', 'editar', 'cambiar_estado', 'vender'],
         'ventas' => ['ver', 'tasar', 'vender', 'apartar', 'crear_plan_pago', 'modificar_precio', 'aplicar_descuento'],
-        'caja' => ['abrir', 'cerrar', 'ver_movimientos', 'gestionar_cajas', 'anular_movimiento'],
+        'caja' => ['abrir', 'cerrar', 'ver_movimientos', 'gestionar_cajas', 'anular_movimiento', 'editar_fecha_apertura'],
         'reportes' => ['generar', 'exportar'],
         'usuarios' => ['ver', 'crear', 'editar', 'eliminar', 'asignar_permisos'],
         'compras' => ['ver', 'crear', 'editar', 'eliminar'],
@@ -83,6 +84,14 @@ class Permission extends Model
         'cotizaciones' => ['ver', 'crear', 'editar', 'eliminar', 'convertir'],
         'planes_interes' => ['ver', 'crear', 'editar', 'eliminar'],
         'transferencias' => ['ver', 'crear', 'aprobar', 'anular'],
+    ];
+
+    /**
+     * Permisos especiales opt-in: NO se conceden automáticamente a superadmin/administrador;
+     * siempre requieren asignación explícita en user_permissions.
+     */
+    public static array $permisosOptIn = [
+        'caja' => ['editar_fecha_apertura'],
     ];
 
     /**

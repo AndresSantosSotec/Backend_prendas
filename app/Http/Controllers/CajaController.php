@@ -223,6 +223,27 @@ class CajaController extends Controller
         }
 
         $fecha = $request->fecha_apertura ?? Carbon::now()->toDateString();
+        $fechaCarbon = Carbon::parse($fecha)->startOfDay();
+
+        // Validar permiso especial (estrictamente opt-in por user_permissions) si intenta aperturar con fecha distinta a hoy
+        if (!$fechaCarbon->isToday()) {
+            $puedeEditarFecha = $user->permissions()
+                ->where('modulo', 'caja')
+                ->where('accion', 'editar_fecha_apertura')
+                ->exists();
+
+            if (!$puedeEditarFecha) {
+                return response()->json([
+                    'error' => 'No tienes permiso para abrir caja con una fecha distinta a la actual.',
+                ], 403);
+            }
+
+            if ($fechaCarbon->isFuture()) {
+                return response()->json([
+                    'error' => 'No se puede aperturar caja con una fecha futura.',
+                ], 422);
+            }
+        }
 
         // PRIMERO: Verificar si hay alguna caja abierta pendiente (de cualquier fecha)
         $cajaPendiente = CajaAperturaCierre::where('user_id', $user->id)
@@ -503,11 +524,12 @@ class CajaController extends Controller
             $integracionActiva = ConfiguracionSistema::integracionCajaBovedaActiva();
 
             $rules = [
-                'caja_id'  => 'required|exists:caja_apertura_cierres,id',
-                'tipo'     => 'required|in:incremento,decremento',
-                'monto'    => 'required|numeric|min:0.01',
-                'concepto' => 'required|string',
-                'detalles' => 'nullable|json',
+                'caja_id'          => 'required|exists:caja_apertura_cierres,id',
+                'tipo'             => 'required|in:incremento,decremento',
+                'monto'            => 'required|numeric|min:0.01',
+                'concepto'         => 'required|string',
+                'detalles'         => 'nullable|json',
+                'fecha_movimiento' => 'nullable|date',
             ];
 
             // Si la integración está activa, boveda_id es obligatoria
@@ -539,11 +561,37 @@ class CajaController extends Controller
                 }
             }
 
+            // Validar fecha personalizada del movimiento (mismo permiso especial opt-in caja.editar_fecha_apertura)
+            $fechaMovimientoTs = null;
+            if ($request->filled('fecha_movimiento')) {
+                $fechaMovCarbon = Carbon::parse($request->fecha_movimiento)->startOfDay();
+                if (!$fechaMovCarbon->isToday()) {
+                    $puedeEditarFecha = $user->permissions()
+                        ->where('modulo', 'caja')
+                        ->where('accion', 'editar_fecha_apertura')
+                        ->exists();
+
+                    if (!$puedeEditarFecha) {
+                        return response()->json([
+                            'error' => 'No tienes permiso para registrar movimientos con una fecha distinta a la actual.',
+                        ], 403);
+                    }
+
+                    if ($fechaMovCarbon->isFuture()) {
+                        return response()->json([
+                            'error' => 'No se puede registrar un movimiento con una fecha futura.',
+                        ], 422);
+                    }
+
+                    $fechaMovimientoTs = $fechaMovCarbon->copy()->setTimeFrom(Carbon::now());
+                }
+            }
+
             // ── MODO INTEGRADO ─────────────────────────────────────────────────────
             if ($integracionActiva) {
                 $boveda = Boveda::activas()->findOrFail($request->boveda_id);
 
-                return DB::transaction(function () use ($user, $request, $caja, $boveda) {
+                return DB::transaction(function () use ($user, $request, $caja, $boveda, $fechaMovimientoTs) {
                     if ($request->tipo === 'incremento') {
                         // Verificar que la bóveda tenga saldo suficiente
                         if (!$boveda->puedeRetirarMonto($request->monto)) {
@@ -588,6 +636,11 @@ class CajaController extends Controller
 
                         // 3. Enlazar movimiento de bóveda al movimiento de caja
                         $movCaja->boveda_movimiento_id = $movBoveda->id;
+                        if ($fechaMovimientoTs) {
+                            $movCaja->created_at = $fechaMovimientoTs;
+                            $movBoveda->created_at = $fechaMovimientoTs;
+                            $movBoveda->save();
+                        }
                         $movCaja->save();
 
                         // 4. Si se aplicó de inmediato, actualizar saldo de la bóveda
@@ -646,6 +699,11 @@ class CajaController extends Controller
 
                         // 3. Enlazar y actualizar saldo de bóveda
                         $movCaja->boveda_movimiento_id = $movBoveda->id;
+                        if ($fechaMovimientoTs) {
+                            $movCaja->created_at = $fechaMovimientoTs;
+                            $movBoveda->created_at = $fechaMovimientoTs;
+                            $movBoveda->save();
+                        }
                         $movCaja->save();
                         $boveda->actualizarSaldo();
 
@@ -669,6 +727,9 @@ class CajaController extends Controller
             $movimiento->detalles_movimiento = $request->detalles;
             $movimiento->user_id             = Auth::id();
             $movimiento->estado              = 'aplicado';
+            if ($fechaMovimientoTs) {
+                $movimiento->created_at = $fechaMovimientoTs;
+            }
             $movimiento->save();
 
             $movimiento->load('user');

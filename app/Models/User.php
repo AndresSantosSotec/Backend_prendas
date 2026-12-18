@@ -125,11 +125,25 @@ class User extends Authenticatable
     public function getFormattedPermissions(): array
     {
         if (in_array($this->rol, ['superadmin', 'administrador'])) {
+            $optInAsignados = $this->permissions()
+                ->get()
+                ->groupBy('modulo')
+                ->map(fn ($items) => $items->pluck('accion')->toArray())
+                ->toArray();
+
             $permisos = [];
             foreach (Permission::$permisosPorModulo as $modulo => $acciones) {
+                $optInModulo = Permission::$permisosOptIn[$modulo] ?? [];
+                $asignadosModulo = $optInAsignados[$modulo] ?? [];
+
+                $accionesEfectivas = array_values(array_filter(
+                    $acciones,
+                    fn ($accion) => !in_array($accion, $optInModulo, true) || in_array($accion, $asignadosModulo, true)
+                ));
+
                 $permisos[] = [
                     'modulo' => $modulo,
-                    'acciones' => $acciones,
+                    'acciones' => $accionesEfectivas,
                 ];
             }
 
@@ -193,9 +207,12 @@ class User extends Authenticatable
         $rol = $this->rol;
         $permisosRol = Permission::$permisosPorRol[$rol] ?? [];
 
-        // Si es administrador, asignar todos
+        // Si es administrador/superadmin, asignar todos excepto los permisos especiales opt-in
         if ($permisosRol === '*') {
-            $allPermissions = Permission::all()->pluck('id')->toArray();
+            $allPermissions = Permission::all()
+                ->reject(fn (Permission $p) => in_array($p->accion, Permission::$permisosOptIn[$p->modulo] ?? [], true))
+                ->pluck('id')
+                ->toArray();
             $this->permissions()->sync($allPermissions);
             return;
         }
