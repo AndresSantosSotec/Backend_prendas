@@ -311,6 +311,7 @@ class CargarMigracion1Command extends Command
                     'dpi' => $this->str($r['dpi'] ?? null) ?: null,
                     'nit' => $this->str($r['nit'] ?? null) ?: null,
                     'telefono' => $this->str($r['telefono'] ?? null) ?: '00000000',
+                    'telefono_secundario' => $this->str($r['telefono_secundario'] ?? null) ?: null,
                     'email' => $this->str($r['email'] ?? null) ?: null,
                     'fecha_nacimiento' => $this->str($r['fecha_nacimiento'] ?? null, '1900-01-01'),
                     'genero' => $this->str($r['genero'] ?? null, 'otro'),
@@ -384,6 +385,7 @@ class CargarMigracion1Command extends Command
                     'capital_pagado' => $this->num($r['capital_pagado'] ?? 0),
                     'tasa_interes' => $this->num($r['tasa_interes'] ?? 0),
                     'tasa_mora' => $this->num($r['tasa_mora'] ?? 0),
+                    'tipo_mora' => $this->str($r['tipo_mora'] ?? null, 'porcentaje'),
                     'tipo_interes' => $this->str($r['tipo_interes'] ?? null, 'mensual'),
                     'metodo_calculo' => $this->str($r['metodo_calculo'] ?? null, 'flat'),
                     'plazo_dias' => (int) $this->num($r['plazo_dias'] ?? 30, 30),
@@ -447,8 +449,12 @@ class CargarMigracion1Command extends Command
                     ? $this->num($r['valor_venta'])
                     : null,
                 'estado' => $this->str($r['estado'] ?? null, $creditoId ? 'en_custodia' : 'en_venta'),
-                'fecha_ingreso' => now()->toDateString(),
-                'observaciones' => 'Migración #1 temp=' . $temp . ' sku=' . $this->str($r['sku_origen'] ?? null),
+                'fecha_ingreso' => $this->str($r['fecha_ingreso'] ?? null) ?: now()->toDateString(),
+                'observaciones' => trim(
+                    'Migración #1 temp=' . $temp
+                    . ' sku=' . $this->str($r['sku_origen'] ?? null)
+                    . ($this->str($r['cliente_nombre'] ?? null) !== '' ? ' | cliente=' . $this->str($r['cliente_nombre']) : '')
+                ),
             ];
 
             try {
