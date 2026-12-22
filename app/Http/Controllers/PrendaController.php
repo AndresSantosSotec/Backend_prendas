@@ -52,20 +52,7 @@ class PrendaController extends Controller
 
             // Filtro por estado
             if ($request->has('estado') && !empty($request->estado) && $request->estado !== 'todos') {
-                if ($request->estado === 'en_custodia') {
-                    $query->where(function ($query) {
-                        $query->where('estado', 'en_custodia')
-                            ->orWhereHas('ventas', function ($ventaQuery) {
-                                $ventaQuery->where('estado', 'plan_pagos');
-                            });
-                    });
-                } elseif ($request->estado === 'disponibles') {
-                    $query->whereIn('estado', ['en_custodia', 'en_venta']);
-                } elseif (in_array($request->estado, ['vendida', 'vendido'])) {
-                    $query->whereIn('estado', ['vendida', 'vendido']);
-                } else {
-                    $query->where('estado', $request->estado);
-                }
+                $this->aplicarFiltroEstado($query, (string) $request->estado);
             }
 
              // Filtro por categoría
@@ -168,20 +155,7 @@ class PrendaController extends Controller
 
         // Filtro por estado
         if ($request->has('estado') && !empty($request->estado) && $request->estado !== 'todos') {
-            if ($request->estado === 'en_custodia') {
-                $query->where(function ($query) {
-                    $query->where('estado', 'en_custodia')
-                        ->orWhereHas('ventas', function ($ventaQuery) {
-                            $ventaQuery->where('estado', 'plan_pagos');
-                        });
-                });
-            } elseif ($request->estado === 'disponibles') {
-                $query->whereIn('estado', ['en_custodia', 'en_venta']);
-            } elseif (in_array($request->estado, ['vendida', 'vendido'])) {
-                $query->whereIn('estado', ['vendida', 'vendido']);
-            } else {
-                $query->where('estado', $request->estado);
-            }
+            $this->aplicarFiltroEstado($query, (string) $request->estado);
         }
 
         // Filtro por categoría
@@ -911,8 +885,8 @@ class PrendaController extends Controller
      */
     public function getEnVenta(Request $request)
     {
-        $query = Prenda::with(['categoriaProducto', 'creditoPrendario.cliente', 'creditoPrendario.sucursal', 'sucursal'])
-            ->where('estado', 'en_venta');
+        $query = Prenda::with(['categoriaProducto', 'creditoPrendario.cliente', 'creditoPrendario.sucursal', 'sucursal']);
+        $this->aplicarFiltroEstado($query, 'en_venta');
 
         if ($request->has('busqueda') && !empty($request->busqueda)) {
             $busqueda = trim($request->busqueda);
@@ -1081,6 +1055,82 @@ class PrendaController extends Controller
                 'message' => 'Error al validar prenda'
             ], 500);
         }
+    }
+
+    /**
+     * Aplica filtro de estado en Prendas excluyendo de 'en_venta' las ya apartadas o en venta al crédito.
+     */
+    private function aplicarFiltroEstado($query, string $estado): void
+    {
+        if ($estado === 'en_custodia') {
+            $query->where(function ($q) {
+                $q->where('estado', 'en_custodia')
+                    ->orWhereHas('ventas', function ($ventaQuery) {
+                        $ventaQuery->where('estado', 'plan_pagos');
+                    });
+            });
+            return;
+        }
+
+        if ($estado === 'apartado') {
+            $query->where(function ($q) {
+                $q->where('estado', 'apartado')
+                    ->orWhereHas('ventas', function ($vq) {
+                        $vq->where(function ($v2) {
+                            $v2->where('estado', 'apartado')
+                                ->orWhere('tipo_venta', 'apartado');
+                        })->whereNotIn('estado', ['pagada', 'cancelada', 'anulada']);
+                    })
+                    ->orWhereExists(function ($sub) {
+                        $sub->select(\Illuminate\Support\Facades\DB::raw(1))
+                            ->from('apartados')
+                            ->whereColumn('apartados.prenda_id', 'prendas.id')
+                            ->where('apartados.estado', 'activo')
+                            ->whereNull('apartados.deleted_at');
+                    });
+            });
+            return;
+        }
+
+        if ($estado === 'plan_pagos') {
+            $query->whereHas('ventas', function ($vq) {
+                $vq->where(function ($v2) {
+                    $v2->where('estado', 'plan_pagos')
+                        ->orWhereIn('tipo_venta', ['credito', 'plan_pagos']);
+                })->whereNotIn('estado', ['pagada', 'cancelada', 'anulada']);
+            });
+            return;
+        }
+
+        if ($estado === 'en_venta') {
+            $query->where('estado', 'en_venta')
+                ->whereDoesntHave('ventas', function ($vq) {
+                    $vq->where(function ($v2) {
+                        $v2->whereIn('estado', ['apartado', 'plan_pagos'])
+                            ->orWhereIn('tipo_venta', ['apartado', 'credito', 'plan_pagos']);
+                    })->whereNotIn('estado', ['pagada', 'cancelada', 'anulada']);
+                })
+                ->whereNotExists(function ($sub) {
+                    $sub->select(\Illuminate\Support\Facades\DB::raw(1))
+                        ->from('apartados')
+                        ->whereColumn('apartados.prenda_id', 'prendas.id')
+                        ->where('apartados.estado', 'activo')
+                        ->whereNull('apartados.deleted_at');
+                });
+            return;
+        }
+
+        if ($estado === 'disponibles') {
+            $query->whereIn('estado', ['en_custodia', 'en_venta']);
+            return;
+        }
+
+        if (in_array($estado, ['vendida', 'vendido'])) {
+            $query->whereIn('estado', ['vendida', 'vendido']);
+            return;
+        }
+
+        $query->where('estado', $estado);
     }
 }
 

@@ -171,13 +171,17 @@ class PrendasExport implements FromCollection, WithHeadings, WithMapping, WithSt
                 }
             }
 
-            // Fila final de totales (No. Prendas + sumas de Tasación, Préstamo/Costo y Precio Venta)
+            // Fila final de totales (No. Prendas + sumas calculadas de Tasación, Préstamo/Costo y Precio Venta)
             $totalRow = $lastRow + 1;
+            $totalTasacion = round((float) $this->prendas->sum(fn ($p) => (float) ($p->valor_tasacion ?? 0)), 2);
+            $totalPrestamo = round((float) $this->prendas->sum(fn ($p) => (float) ($p->valor_prestamo ?? 0)), 2);
+            $totalVenta = round((float) $this->prendas->sum(fn ($p) => (float) ($p->valor_venta ?? $p->precio_venta ?? 0)), 2);
+
             $sheet->setCellValue('A' . $totalRow, 'No. Prendas: ' . $this->prendas->count());
             $sheet->mergeCells('A' . $totalRow . ':K' . $totalRow);
-            $sheet->setCellValue('L' . $totalRow, '=SUM(L2:L' . $lastRow . ')');
-            $sheet->setCellValue('M' . $totalRow, '=SUM(M2:M' . $lastRow . ')');
-            $sheet->setCellValue('N' . $totalRow, '=SUM(N2:N' . $lastRow . ')');
+            $sheet->setCellValue('L' . $totalRow, $totalTasacion);
+            $sheet->setCellValue('M' . $totalRow, $totalPrestamo);
+            $sheet->setCellValue('N' . $totalRow, $totalVenta);
 
             $sheet->getStyle('A' . $totalRow . ':S' . $totalRow)->applyFromArray([
                 'font' => [
