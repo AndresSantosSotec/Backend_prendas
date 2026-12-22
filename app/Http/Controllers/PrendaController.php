@@ -201,9 +201,13 @@ class PrendaController extends Controller
         $orderDir = $request->get('order_dir', 'desc');
         $query->orderBy($orderBy, $orderDir);
 
-        // Paginación optimizada (mínimo 10, máximo 1000 para módulos como cotizaciones)
-        $perPage = (int) $request->get('per_page', 10);
-        $perPage = max(10, min(1000, $perPage)); // Asegurar rango 10-1000
+        // Paginación optimizada (10-1000, o 'all'/'todos' para mostrar todas las prendas filtradas)
+        $perPageRaw = $request->get('per_page', 10);
+        if (in_array(strtolower((string) $perPageRaw), ['all', 'todos'], true)) {
+            $perPage = max(10, min(10000, (clone $query)->count()));
+        } else {
+            $perPage = max(10, min(1000, (int) $perPageRaw));
+        }
         $page = (int) $request->get('page', 1);
 
         // Usar cursor pagination para mejor performance en datasets grandes
