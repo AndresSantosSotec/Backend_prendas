@@ -1736,6 +1736,13 @@ class CreditoPrendarioController extends Controller
      */
     public static function debeAplicarTasaDirectaPorPeriodo($planIdOObjeto = null): bool
     {
+        // Créditos migrados semanales (MIG-*) ya traen su tasa semanal directa (ej. 2.80% semanal)
+        if ($planIdOObjeto instanceof CreditoPrendario
+            && str_starts_with((string) $planIdOObjeto->numero_credito, 'MIG-')
+            && $planIdOObjeto->tipo_interes === 'semanal') {
+            return true;
+        }
+
         // IMPORTANTE: PrendaMás SIEMPRE usa tasa directa (4.03% semanal = 4.03%, NO /4).
         // Antes, si la config existía en false, cortaba aquí y calculaba mal (Q8.06 en vez de Q32.24).
 

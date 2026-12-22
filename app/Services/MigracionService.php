@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\CreditoPrendario;
+use App\Models\CreditoPlanPago;
 use App\Models\Cliente;
 use App\Models\Sucursal;
 use App\Models\User;
@@ -11,6 +12,8 @@ use App\Models\CreditoMovimiento;
 use App\Models\Recibo;
 use App\Models\Compra;
 use App\Models\Venta;
+use App\Models\VentaDetalle;
+use App\Models\Apartado;
 use App\Models\CtbNomenclatura;
 use App\Models\CtbDiario;
 use App\Models\CtbMovimiento;
@@ -45,6 +48,7 @@ class MigracionService
         'prendas' => 'Prendas de Garantía',
         'pagos' => 'Historial de Pagos',
         'compras' => 'Compras e Inventario',
+        'apartados' => 'Apartados',
         'ventas' => 'Ventas Históricas',
         'ctb_nomenclatura' => 'Nomenclatura Contable',
         'ctb_diario' => 'Partidas Contables',
@@ -75,6 +79,10 @@ class MigracionService
             'codigo_compra', 'cliente_documento', 'cliente_nombre', 'sucursal_codigo', 'fecha_compra',
             'descripcion', 'categoria_nombre', 'marca', 'modelo', 'serie',
             'valor_tasacion', 'monto_pagado', 'precio_venta_sugerido', 'observaciones'
+        ],
+        'apartados' => [
+            'folio', 'cliente_nombre', 'telefono', 'fecha_apartado', 'fecha_vencimiento',
+            'sku', 'descripcion', 'costo', 'precio_venta', 'abonos', 'saldo', 'sucursal_codigo', 'observaciones'
         ],
         'ventas' => [
             'numero_factura', 'cliente_documento', 'sucursal_codigo', 'fecha_venta',
@@ -456,6 +464,7 @@ class MigracionService
             'Prendas de Garantía' => 'prendas',
             'Historial de Pagos' => 'pagos',
             'Compras e Inventario' => 'compras',
+            'Apartados' => 'apartados',
             'Ventas Históricas' => 'ventas',
             'Nomenclatura Contable' => 'ctb_nomenclatura',
             'Partidas Contables' => 'ctb_diario',
@@ -640,6 +649,7 @@ class MigracionService
                     'Prendas de Garantía' => 'prendas',
                     'Historial de Pagos' => 'pagos',
                     'Compras e Inventario' => 'compras',
+                    'Apartados' => 'apartados',
                     'Ventas Históricas' => 'ventas',
                     'Nomenclatura Contable' => 'ctb_nomenclatura',
                     'Partidas Contables' => 'ctb_diario',
@@ -1129,6 +1139,15 @@ class MigracionService
                 ];
                 break;
 
+            case 'apartados':
+                $rules = [
+                    'folio' => 'required|string',
+                    'cliente_nombre' => 'required|string',
+                    'fecha_apartado' => 'required|date_format:Y-m-d',
+                    'precio_venta' => 'required|numeric|min:0',
+                ];
+                break;
+
             case 'ventas':
                 $rules = [
                     'numero_factura' => 'required|string',
@@ -1280,6 +1299,56 @@ class MigracionService
                     ]
                 );
                 $this->loteIds[$existia ? 'creditos_updated' : 'creditos_created'][] = (int) $credito->id;
+
+                // Generar plan de pagos por cuotas (ej. 4 cuotas semanales) si aún no tiene cuotas
+                if ($credito->planPagos()->count() === 0 && $credito->numero_cuotas >= 1) {
+                    $numCuotas = (int) $credito->numero_cuotas;
+                    $diasPaso = match ($credito->tipo_interes) {
+                        'diario' => 1,
+                        'semanal' => 7,
+                        'catorcenal' => 14,
+                        'quincenal' => 15,
+                        'cada_28_dias' => 28,
+                        default => 30,
+                    };
+                    $fechaBase = Carbon::parse($credito->fecha_desembolso ?? $credito->fecha_solicitud);
+                    $capitalCuota = round($monto / $numCuotas, 2);
+                    $interesCuota = round($monto * ((float) $credito->tasa_interes / 100), 2);
+                    $saldoRestante = $monto;
+
+                    for ($q = 1; $q <= $numCuotas; $q++) {
+                        $cap = ($q === $numCuotas) ? round($saldoRestante, 2) : $capitalCuota;
+                        $saldoRestante = max(0, round($saldoRestante - $cap, 2));
+                        $vencCuota = ($q === $numCuotas && $credito->fecha_vencimiento)
+                            ? Carbon::parse($credito->fecha_vencimiento)
+                            : $fechaBase->copy()->addDays($diasPaso * $q);
+                        $montoCuota = round($cap + $interesCuota, 2);
+
+                        CreditoPlanPago::create([
+                            'credito_prendario_id' => $credito->id,
+                            'numero_cuota' => $q,
+                            'fecha_vencimiento' => $vencCuota->toDateString(),
+                            'estado' => $vencCuota->isPast() ? 'vencida' : 'pendiente',
+                            'capital_proyectado' => $cap,
+                            'interes_proyectado' => $interesCuota,
+                            'mora_proyectada' => 0,
+                            'otros_cargos_proyectados' => 0,
+                            'monto_cuota_proyectado' => $montoCuota,
+                            'capital_pagado' => 0,
+                            'interes_pagado' => 0,
+                            'mora_pagada' => 0,
+                            'otros_cargos_pagados' => 0,
+                            'monto_total_pagado' => 0,
+                            'capital_pendiente' => $cap,
+                            'interes_pendiente' => $interesCuota,
+                            'mora_pendiente' => 0,
+                            'otros_cargos_pendientes' => 0,
+                            'monto_pendiente' => $montoCuota,
+                            'saldo_capital_credito' => $saldoRestante,
+                            'tasa_mora_aplicada' => (float) $credito->tasa_mora,
+                        ]);
+                    }
+                }
                 break;
 
             case 'prendas':
@@ -1416,6 +1485,152 @@ class MigracionService
                     'observaciones' => trim('Migración #1 compra=' . $compra->codigo_compra . (!empty($data['cliente_nombre']) ? ' | cliente=' . $data['cliente_nombre'] : '')),
                 ]);
                 $this->loteIds['prendas_created'][] = (int) $prendaVenta->id;
+                break;
+
+            case 'apartados':
+                $sucursal = $this->resolverSucursal((string) ($data['sucursal_codigo'] ?? ''), $userId);
+                $folio = trim((string) $data['folio']);
+                $clienteNombre = trim((string) $data['cliente_nombre']);
+                $tel = !empty($data['telefono']) ? trim((string) $data['telefono']) : '00000000';
+
+                // Buscar cliente existente por teléfono o nombre; si no está en el pool inicial, crearlo
+                $cliente = $this->buscarClienteExistente(null, $clienteNombre, $tel);
+                if (!$cliente) {
+                    $partesNombre = preg_split('/\s+/', $clienteNombre) ?: ['PENDIENTE'];
+                    $mitad = max(1, intdiv(count($partesNombre), 2));
+                    $nombres = implode(' ', array_slice($partesNombre, 0, $mitad));
+                    $apellidos = implode(' ', array_slice($partesNombre, $mitad)) ?: 'PENDIENTE';
+                    $dpiAuto = substr(preg_replace('/\D/', '', md5('APT-' . mb_strtoupper($clienteNombre, 'UTF-8'))) . '0000000000000', 0, 13);
+
+                    $cliente = Cliente::create([
+                        'codigo_cliente' => 'MIG-APT-' . $folio,
+                        'dpi' => $dpiAuto,
+                        'nombres' => $nombres,
+                        'apellidos' => $apellidos,
+                        'telefono' => $tel !== '' ? $tel : '00000000',
+                        'fecha_nacimiento' => '1990-01-01',
+                        'genero' => 'otro',
+                        'direccion' => 'PENDIENTE MIGRACIÓN',
+                        'estado' => 'activo',
+                        'tipo_cliente' => 'regular',
+                        'eliminado' => false,
+                        'notas' => 'Auto-creado desde hoja Apartados',
+                    ]);
+                    $this->loteIds['clientes_created'][] = (int) $cliente->id;
+                }
+
+                $sku = !empty($data['sku']) ? trim((string) $data['sku']) : ('APT' . $folio);
+                $codPrenda = 'MIG-' . $sku;
+                $costo = (float) ($data['costo'] ?? 0);
+                $precioVenta = (float) ($data['precio_venta'] ?? 0);
+                $abonos = (float) ($data['abonos'] ?? 0);
+                $saldo = isset($data['saldo']) && $data['saldo'] !== '' && $data['saldo'] !== null
+                    ? (float) $data['saldo']
+                    : max(0, round($precioVenta - $abonos, 2));
+                $fechaApt = trim((string) $data['fecha_apartado']);
+                $fechaVenc = !empty($data['fecha_vencimiento']) ? trim((string) $data['fecha_vencimiento']) : $fechaApt;
+                $desc = mb_substr(trim((string) ($data['descripcion'] ?? ('ARTÍCULO APARTADO ' . $folio))), 0, 500);
+
+                $prendaApt = Prenda::where('codigo_prenda', $codPrenda)
+                    ->orWhere('observaciones', 'like', "%{$sku}%")
+                    ->first();
+                if ($prendaApt) {
+                    $prendaApt->update([
+                        'estado' => 'apartada',
+                        'valor_prestamo' => $costo > 0 ? $costo : $prendaApt->valor_prestamo,
+                        'valor_venta' => $precioVenta > 0 ? $precioVenta : $prendaApt->valor_venta,
+                        'valor_tasacion' => $precioVenta > 0 ? $precioVenta : $prendaApt->valor_tasacion,
+                    ]);
+                } else {
+                    $prendaApt = Prenda::create([
+                        'credito_prendario_id' => null,
+                        'categoria_producto_id' => $this->resolverCategoriaProducto(null),
+                        'sucursal_id' => $sucursal->id,
+                        'tipo_ingreso' => 'compra_directa',
+                        'codigo_prenda' => $this->generarCodigoPrenda($codPrenda),
+                        'descripcion' => $desc,
+                        'condicion' => 'buena',
+                        'valor_estimado_cliente' => $precioVenta,
+                        'valor_tasacion' => $precioVenta,
+                        'valor_prestamo' => $costo,
+                        'valor_venta' => $precioVenta,
+                        'estado' => 'apartada',
+                        'fecha_ingreso' => $fechaApt,
+                        'observaciones' => $data['observaciones'] ?? ('Migración Apartado folio=' . $folio . ' sku=' . $sku),
+                    ]);
+                    $this->loteIds['prendas_created'][] = (int) $prendaApt->id;
+                }
+
+                $codVenta = 'APT-MIG-' . $folio;
+                $ventaApt = Venta::updateOrCreate(
+                    ['codigo_venta' => $codVenta],
+                    [
+                        'prenda_id' => $prendaApt->id,
+                        'credito_prendario_id' => null,
+                        'cliente_id' => $cliente->id,
+                        'cliente_nombre' => $clienteNombre,
+                        'cliente_nit' => $cliente->nit ?: 'C/F',
+                        'cliente_telefono' => $tel,
+                        'precio_publicado' => $precioVenta,
+                        'precio_final' => $precioVenta,
+                        'descuento' => 0,
+                        'subtotal' => $precioVenta,
+                        'total_final' => $precioVenta,
+                        'total_pagado' => $abonos,
+                        'saldo_pendiente' => $saldo,
+                        'enganche' => $abonos,
+                        'anticipo_apartado' => $abonos,
+                        'tipo_venta' => 'apartado',
+                        'metodo_pago' => 'efectivo',
+                        'vendedor_id' => $userId,
+                        'sucursal_id' => $sucursal->id,
+                        'fecha_venta' => $fechaApt . ' 00:00:00',
+                        'fecha_vencimiento' => $fechaVenc . ' 23:59:59',
+                        'estado' => 'apartado',
+                        'observaciones' => $data['observaciones'] ?? ('Migración Apartado folio=' . $folio),
+                    ]
+                );
+                $this->loteIds['ventas_created'][] = (int) $ventaApt->id;
+
+                if (!VentaDetalle::where('venta_id', $ventaApt->id)->exists()) {
+                    VentaDetalle::create([
+                        'venta_id' => $ventaApt->id,
+                        'prenda_id' => $prendaApt->id,
+                        'codigo' => $prendaApt->codigo_prenda,
+                        'descripcion' => $desc,
+                        'cantidad' => 1,
+                        'precio_unitario' => $precioVenta,
+                        'descuento' => 0,
+                        'descuento_porcentaje' => 0,
+                        'subtotal' => $precioVenta,
+                        'total' => $precioVenta,
+                        'tipo_precio' => 'normal',
+                        'observaciones' => $data['observaciones'] ?? null,
+                    ]);
+                }
+
+                Apartado::updateOrCreate(
+                    ['codigo_apartado' => $codVenta],
+                    [
+                        'prenda_id' => $prendaApt->id,
+                        'cliente_nombre' => $clienteNombre,
+                        'cliente_nit' => $cliente->nit ?: 'C/F',
+                        'cliente_telefono' => $tel,
+                        'precio_total' => $precioVenta,
+                        'enganche' => $abonos,
+                        'saldo_pendiente' => $saldo,
+                        'total_abonado' => $abonos,
+                        'numero_cuotas' => 1,
+                        'monto_cuota' => $saldo,
+                        'fecha_limite' => $fechaVenc,
+                        'vendedor_id' => $userId,
+                        'sucursal_id' => $sucursal->id,
+                        'estado' => 'activo',
+                        'fecha_apartado' => $fechaApt,
+                        'venta_id' => $ventaApt->id,
+                        'observaciones' => $data['observaciones'] ?? ('Migración Apartado folio=' . $folio),
+                    ]
+                );
                 break;
 
             case 'ventas':
