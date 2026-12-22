@@ -1536,7 +1536,7 @@ class MigracionService
                     ->first();
                 if ($prendaApt) {
                     $prendaApt->update([
-                        'estado' => 'apartada',
+                        'estado' => 'en_venta',
                         'valor_prestamo' => $costo > 0 ? $costo : $prendaApt->valor_prestamo,
                         'valor_venta' => $precioVenta > 0 ? $precioVenta : $prendaApt->valor_venta,
                         'valor_tasacion' => $precioVenta > 0 ? $precioVenta : $prendaApt->valor_tasacion,
@@ -1554,7 +1554,7 @@ class MigracionService
                         'valor_tasacion' => $precioVenta,
                         'valor_prestamo' => $costo,
                         'valor_venta' => $precioVenta,
-                        'estado' => 'apartada',
+                        'estado' => 'en_venta',
                         'fecha_ingreso' => $fechaApt,
                         'observaciones' => $data['observaciones'] ?? ('Migración Apartado folio=' . $folio . ' sku=' . $sku),
                     ]);
