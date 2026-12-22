@@ -32,6 +32,11 @@ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 class MigracionService
 {
     /**
+     * Mapa en memoria documento_excel => cliente_id (para enlazar créditos/compras aunque el cliente ya existiera con otro DPI)
+     */
+    protected array $clientesDocumentoMap = [];
+
+    /**
      * Nombres legibles de las pestañas/modelos
      */
     protected $modelNames = [
@@ -1208,6 +1213,12 @@ class MigracionService
                 } else {
                     $cliente = Cliente::create($payloadCliente);
                 }
+                if ($dpi !== '') {
+                    $this->clientesDocumentoMap[$dpi] = (int) $cliente->id;
+                }
+                if (!empty($cliente->dpi)) {
+                    $this->clientesDocumentoMap[trim((string) $cliente->dpi)] = (int) $cliente->id;
+                }
                 $this->loteIds[$existia ? 'clientes_updated' : 'clientes_created'][] = (int) $cliente->id;
                 break;
 
@@ -1490,6 +1501,12 @@ class MigracionService
     protected function buscarClienteExistente(?string $documento, ?string $nombreCompleto = null, ?string $telefono = null): ?Cliente
     {
         $doc = trim((string) ($documento ?? ''));
+        if ($doc !== '' && isset($this->clientesDocumentoMap[$doc])) {
+            $porMapa = Cliente::find($this->clientesDocumentoMap[$doc]);
+            if ($porMapa) {
+                return $porMapa;
+            }
+        }
         if ($doc !== '') {
             $porDoc = Cliente::where(function ($q) use ($doc) {
                 $q->where('dpi', $doc)->orWhere('nit', $doc)->orWhere('codigo_cliente', $doc);
