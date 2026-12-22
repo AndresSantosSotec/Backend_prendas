@@ -1394,6 +1394,7 @@ class MigracionService
 
                 // Registrar también la prenda en inventario disponible para la venta (en_venta)
                 $valorTas = (float) ($data['valor_tasacion'] ?? 0);
+                $montoCosto = (float) ($data['monto_pagado'] ?? 0);
                 $precioVenta = (float) ($data['precio_venta_sugerido'] ?? 0);
                 $prendaVenta = Prenda::create([
                     'credito_prendario_id' => null,
@@ -1408,7 +1409,7 @@ class MigracionService
                     'condicion' => 'buena',
                     'valor_estimado_cliente' => $valorTas,
                     'valor_tasacion' => $valorTas,
-                    'valor_prestamo' => 0,
+                    'valor_prestamo' => $montoCosto,
                     'valor_venta' => $precioVenta > 0 ? $precioVenta : ($valorTas > 0 ? $valorTas : null),
                     'estado' => 'en_venta',
                     'fecha_ingreso' => !empty($data['fecha_compra']) ? trim((string) $data['fecha_compra']) : now()->toDateString(),
