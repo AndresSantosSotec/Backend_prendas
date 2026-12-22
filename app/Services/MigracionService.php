@@ -1174,36 +1174,50 @@ class MigracionService
         switch ($modelo) {
             case 'clientes':
                 $dpi = trim((string) $data['dpi']);
-                $existia = Cliente::where('dpi', $dpi)->exists();
-                $cliente = Cliente::updateOrCreate(
-                    ['dpi' => $dpi],
-                    [
-                        'nit' => !empty($data['nit']) ? trim($data['nit']) : null,
-                        'nombres' => trim($data['nombres']),
-                        'apellidos' => trim($data['apellidos']),
-                        'telefono' => !empty($data['telefono']) ? trim($data['telefono']) : '00000000',
-                        'telefono_secundario' => !empty($data['telefono_secundario']) ? trim((string) $data['telefono_secundario']) : null,
-                        'email' => !empty($data['email']) ? trim($data['email']) : null,
-                        'direccion' => !empty($data['direccion']) ? trim($data['direccion']) : 'Ciudad',
-                        'municipio' => !empty($data['municipio']) ? trim($data['municipio']) : null,
-                        'estado_civil' => !empty($data['estado_civil']) ? strtolower(trim($data['estado_civil'])) : 'soltero',
-                        'profesion' => !empty($data['profesion']) ? trim($data['profesion']) : null,
-                        'fecha_nacimiento' => !empty($data['fecha_nacimiento']) ? trim($data['fecha_nacimiento']) : '1990-01-01',
-                        'genero' => !empty($data['genero']) ? trim($data['genero']) : 'otro',
-                        'estado' => 'activo',
-                        'tipo_cliente' => 'regular',
-                        'eliminado' => false,
-                        'notas' => 'Importado por Migración de Datos Históricos',
-                    ]
-                );
+                $nombres = trim((string) $data['nombres']);
+                $apellidos = trim((string) $data['apellidos']);
+                $tel1 = !empty($data['telefono']) ? trim((string) $data['telefono']) : '00000000';
+                $tel2 = !empty($data['telefono_secundario']) ? trim((string) $data['telefono_secundario']) : null;
+
+                $clienteExistente = $this->buscarClienteExistente($dpi, $nombres . ' ' . $apellidos, $tel1);
+                $existia = (bool) $clienteExistente;
+
+                $payloadCliente = [
+                    'dpi' => $clienteExistente?->dpi ?: $dpi,
+                    'nit' => !empty($data['nit']) ? trim((string) $data['nit']) : ($clienteExistente?->nit ?? null),
+                    'nombres' => $nombres,
+                    'apellidos' => $apellidos,
+                    'telefono' => $tel1 !== '00000000' ? $tel1 : ($clienteExistente?->telefono ?? '00000000'),
+                    'telefono_secundario' => $tel2 ?: ($clienteExistente?->telefono_secundario ?? null),
+                    'email' => !empty($data['email']) ? trim((string) $data['email']) : ($clienteExistente?->email ?? null),
+                    'direccion' => !empty($data['direccion']) ? trim((string) $data['direccion']) : ($clienteExistente?->direccion ?? 'Ciudad'),
+                    'municipio' => !empty($data['municipio']) ? trim((string) $data['municipio']) : ($clienteExistente?->municipio ?? null),
+                    'estado_civil' => !empty($data['estado_civil']) ? strtolower(trim((string) $data['estado_civil'])) : ($clienteExistente?->estado_civil ?? 'soltero'),
+                    'profesion' => !empty($data['profesion']) ? trim((string) $data['profesion']) : ($clienteExistente?->profesion ?? null),
+                    'fecha_nacimiento' => !empty($data['fecha_nacimiento']) ? trim((string) $data['fecha_nacimiento']) : ($clienteExistente?->fecha_nacimiento ?? '1990-01-01'),
+                    'genero' => !empty($data['genero']) ? trim((string) $data['genero']) : ($clienteExistente?->genero ?? 'otro'),
+                    'estado' => 'activo',
+                    'tipo_cliente' => 'regular',
+                    'eliminado' => false,
+                    'notas' => 'Importado por Migración de Datos Históricos',
+                ];
+
+                if ($clienteExistente) {
+                    $clienteExistente->update($payloadCliente);
+                    $cliente = $clienteExistente;
+                } else {
+                    $cliente = Cliente::create($payloadCliente);
+                }
                 $this->loteIds[$existia ? 'clientes_updated' : 'clientes_created'][] = (int) $cliente->id;
                 break;
 
             case 'creditos':
                 $doc = trim((string) $data['cliente_documento']);
-                $cliente = Cliente::where(function ($q) use ($doc) {
-                    $q->where('dpi', $doc)->orWhere('nit', $doc)->orWhere('codigo_cliente', $doc);
-                })->first();
+                $cliente = $this->buscarClienteExistente(
+                    $doc,
+                    !empty($data['cliente_nombre']) ? (string) $data['cliente_nombre'] : null,
+                    !empty($data['telefono']) ? (string) $data['telefono'] : null
+                );
                 if (!$cliente) {
                     throw new \Exception("Cliente no encontrado con documento: {$doc}");
                 }
@@ -1334,11 +1348,11 @@ class MigracionService
                 $sucursal = $this->resolverSucursal((string) ($data['sucursal_codigo'] ?? ''), $userId);
 
                 $doc = trim((string) ($data['cliente_documento'] ?? ''));
-                $cliente = $doc !== ''
-                    ? Cliente::where(function ($q) use ($doc) {
-                        $q->where('dpi', $doc)->orWhere('nit', $doc);
-                    })->first()
-                    : null;
+                $cliente = $this->buscarClienteExistente(
+                    $doc,
+                    !empty($data['cliente_nombre']) ? (string) $data['cliente_nombre'] : null,
+                    !empty($data['telefono']) ? (string) $data['telefono'] : null
+                );
 
                 $categoriaId = $this->resolverCategoriaProducto($data['categoria_nombre'] ?? null);
                 $codigoCompra = trim((string) $data['codigo_compra']);
@@ -1361,7 +1375,7 @@ class MigracionService
                         'monto_pagado' => $data['monto_pagado'] ?? 0,
                         'precio_venta_sugerido' => $data['precio_venta_sugerido'] ?? 0,
                         'fecha_compra' => $data['fecha_compra'],
-                        'estado' => 'completada',
+                        'estado' => 'activa',
                         'observaciones' => $data['observaciones'] ?? null,
                     ]
                 );
@@ -1468,5 +1482,44 @@ class MigracionService
                 ]);
                 break;
         }
+    }
+
+    /**
+     * Busca cliente existente por documento (DPI/NIT/código), teléfono válido o nombre completo normalizado.
+     */
+    protected function buscarClienteExistente(?string $documento, ?string $nombreCompleto = null, ?string $telefono = null): ?Cliente
+    {
+        $doc = trim((string) ($documento ?? ''));
+        if ($doc !== '') {
+            $porDoc = Cliente::where(function ($q) use ($doc) {
+                $q->where('dpi', $doc)->orWhere('nit', $doc)->orWhere('codigo_cliente', $doc);
+            })->first();
+            if ($porDoc) {
+                return $porDoc;
+            }
+        }
+
+        $tel = preg_replace('/[^\d+]/', '', trim((string) ($telefono ?? '')));
+        if ($tel !== '' && $tel !== '00000000' && strlen($tel) >= 7) {
+            $porTel = Cliente::where(function ($q) use ($tel) {
+                $q->where('telefono', $tel)->orWhere('telefono_secundario', $tel);
+            })->first();
+            if ($porTel) {
+                return $porTel;
+            }
+        }
+
+        $nombreNorm = preg_replace('/\s+/', ' ', mb_strtoupper(trim((string) ($nombreCompleto ?? '')), 'UTF-8'));
+        if ($nombreNorm !== '' && $nombreNorm !== 'PENDIENTE PENDIENTE' && $nombreNorm !== 'INVENTARIO MIGRADO') {
+            $porNombre = Cliente::whereRaw(
+                "UPPER(TRIM(CONCAT(COALESCE(nombres, ''), ' ', COALESCE(apellidos, '')))) = ?",
+                [$nombreNorm]
+            )->first();
+            if ($porNombre) {
+                return $porNombre;
+            }
+        }
+
+        return null;
     }
 }
