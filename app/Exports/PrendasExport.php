@@ -73,7 +73,7 @@ class PrendasExport implements FromCollection, WithHeadings, WithMapping, WithSt
             $this->formatEstado($prenda->estado),
             $this->formatMoney($prenda->valor_tasacion),
             $this->formatMoney($prenda->valor_prestamo),
-            $this->formatMoney($prenda->precio_venta),
+            $this->formatMoney($prenda->valor_venta ?? $prenda->precio_venta),
             $this->getSucursalNombre($prenda),
             $this->getClienteNombre($prenda),
             $prenda->creditoPrendario?->numero_credito ?? 'N/A',
@@ -170,6 +170,39 @@ class PrendasExport implements FromCollection, WithHeadings, WithMapping, WithSt
                     ]);
                 }
             }
+
+            // Fila final de totales (No. Prendas + sumas de Tasación, Préstamo/Costo y Precio Venta)
+            $totalRow = $lastRow + 1;
+            $sheet->setCellValue('A' . $totalRow, 'No. Prendas: ' . $this->prendas->count());
+            $sheet->mergeCells('A' . $totalRow . ':K' . $totalRow);
+            $sheet->setCellValue('L' . $totalRow, '=SUM(L2:L' . $lastRow . ')');
+            $sheet->setCellValue('M' . $totalRow, '=SUM(M2:M' . $lastRow . ')');
+            $sheet->setCellValue('N' . $totalRow, '=SUM(N2:N' . $lastRow . ')');
+
+            $sheet->getStyle('A' . $totalRow . ':S' . $totalRow)->applyFromArray([
+                'font' => [
+                    'bold' => true,
+                    'size' => 11,
+                ],
+                'fill' => [
+                    'fillType' => Fill::FILL_SOLID,
+                    'startColor' => ['rgb' => 'E5E7EB'],
+                ],
+                'borders' => [
+                    'top' => [
+                        'borderStyle' => Border::BORDER_MEDIUM,
+                        'color' => ['rgb' => '111827'],
+                    ],
+                    'bottom' => [
+                        'borderStyle' => Border::BORDER_DOUBLE,
+                        'color' => ['rgb' => '111827'],
+                    ],
+                ],
+            ]);
+            $sheet->getStyle('L' . $totalRow . ':N' . $totalRow)->getNumberFormat()
+                ->setFormatCode('Q #,##0.00');
+            $sheet->getStyle('L' . $totalRow . ':N' . $totalRow)->getAlignment()
+                ->setHorizontal(Alignment::HORIZONTAL_RIGHT);
         }
 
         $sheet->freezePane('A2');
