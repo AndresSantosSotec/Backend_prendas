@@ -1523,7 +1523,7 @@ class MigracionService
                 }
 
                 $sku = !empty($data['sku']) ? trim((string) $data['sku']) : ('APT' . $folio);
-                $codPrenda = 'MIG-' . $sku;
+                $codPrenda = 'MIG-APT-' . $folio;
                 $costo = (float) ($data['costo'] ?? 0);
                 $precioVenta = (float) ($data['precio_venta'] ?? 0);
                 $abonos = (float) ($data['abonos'] ?? 0);
@@ -1534,9 +1534,7 @@ class MigracionService
                 $fechaVenc = !empty($data['fecha_vencimiento']) ? trim((string) $data['fecha_vencimiento']) : $fechaApt;
                 $desc = mb_substr(trim((string) ($data['descripcion'] ?? ('ARTÍCULO APARTADO ' . $folio))), 0, 500);
 
-                $prendaApt = Prenda::where('codigo_prenda', $codPrenda)
-                    ->orWhere('observaciones', 'like', "%{$sku}%")
-                    ->first();
+                $prendaApt = Prenda::where('codigo_prenda', $codPrenda)->first();
                 if ($prendaApt) {
                     $prendaApt->update([
                         'estado' => 'en_venta',
