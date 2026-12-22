@@ -1340,25 +1340,31 @@ class MigracionService
                     })->first()
                     : null;
 
-                $compra = Compra::create([
-                    'codigo_compra' => trim((string) $data['codigo_compra']),
-                    'cliente_id' => $cliente?->id,
-                    'sucursal_id' => $sucursal->id,
-                    'usuario_id' => $userId,
-                    'cliente_nombre' => $data['cliente_nombre'],
-                    'cliente_documento' => $doc,
-                    'categoria_nombre' => $data['categoria_nombre'] ?? 'General',
-                    'descripcion' => $data['descripcion'],
-                    'marca' => $data['marca'] ?? null,
-                    'modelo' => $data['modelo'] ?? null,
-                    'serie' => $data['serie'] ?? null,
-                    'valor_tasacion' => $data['valor_tasacion'] ?? 0,
-                    'monto_pagado' => $data['monto_pagado'] ?? 0,
-                    'precio_venta_sugerido' => $data['precio_venta_sugerido'] ?? 0,
-                    'fecha_compra' => $data['fecha_compra'],
-                    'estado' => 'completada',
-                    'observaciones' => $data['observaciones'] ?? null,
-                ]);
+                $categoriaId = $this->resolverCategoriaProducto($data['categoria_nombre'] ?? null);
+                $codigoCompra = trim((string) $data['codigo_compra']);
+
+                $compra = Compra::updateOrCreate(
+                    ['codigo_compra' => $codigoCompra],
+                    [
+                        'cliente_id' => $cliente?->id,
+                        'categoria_producto_id' => $categoriaId,
+                        'sucursal_id' => $sucursal->id,
+                        'usuario_id' => $userId,
+                        'cliente_nombre' => $data['cliente_nombre'],
+                        'cliente_documento' => $doc,
+                        'categoria_nombre' => $data['categoria_nombre'] ?? 'General',
+                        'descripcion' => $data['descripcion'],
+                        'marca' => $data['marca'] ?? null,
+                        'modelo' => $data['modelo'] ?? null,
+                        'serie' => $data['serie'] ?? null,
+                        'valor_tasacion' => $data['valor_tasacion'] ?? 0,
+                        'monto_pagado' => $data['monto_pagado'] ?? 0,
+                        'precio_venta_sugerido' => $data['precio_venta_sugerido'] ?? 0,
+                        'fecha_compra' => $data['fecha_compra'],
+                        'estado' => 'completada',
+                        'observaciones' => $data['observaciones'] ?? null,
+                    ]
+                );
                 $this->loteIds['compras_created'][] = (int) $compra->id;
 
                 // Registrar también la prenda en inventario disponible para la venta (en_venta)
@@ -1366,7 +1372,7 @@ class MigracionService
                 $precioVenta = (float) ($data['precio_venta_sugerido'] ?? 0);
                 $prendaVenta = Prenda::create([
                     'credito_prendario_id' => null,
-                    'categoria_producto_id' => $this->resolverCategoriaProducto($data['categoria_nombre'] ?? null),
+                    'categoria_producto_id' => $categoriaId,
                     'sucursal_id' => $sucursal->id,
                     'tipo_ingreso' => 'compra_directa',
                     'codigo_prenda' => $this->generarCodigoPrenda($compra->codigo_compra),
