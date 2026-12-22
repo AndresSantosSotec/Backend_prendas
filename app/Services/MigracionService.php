@@ -1609,28 +1609,51 @@ class MigracionService
                     ]);
                 }
 
-                Apartado::updateOrCreate(
-                    ['codigo_apartado' => $codVenta],
-                    [
-                        'prenda_id' => $prendaApt->id,
-                        'cliente_nombre' => $clienteNombre,
-                        'cliente_nit' => $cliente->nit ?: 'C/F',
-                        'cliente_telefono' => $tel,
-                        'precio_total' => $precioVenta,
-                        'enganche' => $abonos,
-                        'saldo_pendiente' => $saldo,
-                        'total_abonado' => $abonos,
-                        'numero_cuotas' => 1,
-                        'monto_cuota' => $saldo,
-                        'fecha_limite' => $fechaVenc,
-                        'vendedor_id' => $userId,
-                        'sucursal_id' => $sucursal->id,
-                        'estado' => 'activo',
-                        'fecha_apartado' => $fechaApt,
-                        'venta_id' => $ventaApt->id,
-                        'observaciones' => $data['observaciones'] ?? ('Migración Apartado folio=' . $folio),
-                    ]
-                );
+                $colsApartados = array_flip(Schema::getColumnListing('apartados'));
+                $payloadApartado = [];
+                $candidatosApartado = [
+                    'codigo_apartado' => $codVenta,
+                    'prenda_id' => $prendaApt->id,
+                    'cliente_id' => $cliente->id,
+                    'cliente_nombre' => $clienteNombre,
+                    'cliente_nit' => $cliente->nit ?: 'C/F',
+                    'cliente_telefono' => $tel,
+                    'precio_total' => $precioVenta,
+                    'total_apartado' => $precioVenta,
+                    'enganche' => $abonos,
+                    'anticipo' => $abonos,
+                    'total_abonado' => $abonos,
+                    'saldo_pendiente' => $saldo,
+                    'numero_cuotas' => 1,
+                    'monto_cuota' => $saldo,
+                    'fecha_limite' => $fechaVenc,
+                    'vendedor_id' => $userId,
+                    'sucursal_id' => $sucursal->id,
+                    'estado' => 'activo',
+                    'fecha_apartado' => $fechaApt,
+                    'venta_id' => $ventaApt->id,
+                    'observaciones' => $data['observaciones'] ?? ('Migración Apartado folio=' . $folio),
+                    'updated_at' => now(),
+                ];
+                foreach ($candidatosApartado as $col => $val) {
+                    if (isset($colsApartados[$col])) {
+                        $payloadApartado[$col] = $val;
+                    }
+                }
+
+                $whereApartado = isset($colsApartados['codigo_apartado'])
+                    ? ['codigo_apartado' => $codVenta]
+                    : ['venta_id' => $ventaApt->id];
+
+                $existeApartado = DB::table('apartados')->where($whereApartado)->exists();
+                if ($existeApartado) {
+                    DB::table('apartados')->where($whereApartado)->update($payloadApartado);
+                } else {
+                    if (isset($colsApartados['created_at'])) {
+                        $payloadApartado['created_at'] = now();
+                    }
+                    DB::table('apartados')->insert($payloadApartado);
+                }
                 break;
 
             case 'ventas':
