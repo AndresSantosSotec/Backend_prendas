@@ -1461,29 +1461,32 @@ class MigracionService
                 );
                 $this->loteIds['compras_created'][] = (int) $compra->id;
 
-                // Registrar también la prenda en inventario disponible para la venta (en_venta)
+                // Registrar también la prenda en inventario disponible para la venta (en_venta) sin duplicar
                 $valorTas = (float) ($data['valor_tasacion'] ?? 0);
                 $montoCosto = (float) ($data['monto_pagado'] ?? 0);
                 $precioVenta = (float) ($data['precio_venta_sugerido'] ?? 0);
-                $prendaVenta = Prenda::create([
-                    'credito_prendario_id' => null,
-                    'categoria_producto_id' => $categoriaId,
-                    'sucursal_id' => $sucursal->id,
-                    'tipo_ingreso' => 'compra_directa',
-                    'codigo_prenda' => $this->generarCodigoPrenda($compra->codigo_compra),
-                    'descripcion' => mb_substr(trim((string) ($data['descripcion'] ?? 'INVENTARIO MIG')), 0, 500),
-                    'marca' => !empty($data['marca']) ? trim((string) $data['marca']) : null,
-                    'modelo' => !empty($data['modelo']) ? trim((string) $data['modelo']) : null,
-                    'serie' => !empty($data['serie']) ? trim((string) $data['serie']) : null,
-                    'condicion' => 'buena',
-                    'valor_estimado_cliente' => $valorTas,
-                    'valor_tasacion' => $valorTas,
-                    'valor_prestamo' => $montoCosto,
-                    'valor_venta' => $precioVenta > 0 ? $precioVenta : ($valorTas > 0 ? $valorTas : null),
-                    'estado' => 'en_venta',
-                    'fecha_ingreso' => !empty($data['fecha_compra']) ? trim((string) $data['fecha_compra']) : now()->toDateString(),
-                    'observaciones' => trim('Migración #1 compra=' . $compra->codigo_compra . (!empty($data['cliente_nombre']) ? ' | cliente=' . $data['cliente_nombre'] : '')),
-                ]);
+                $codigoPrendaCompra = 'MIG-' . $codigoCompra;
+                $prendaVenta = Prenda::updateOrCreate(
+                    ['codigo_prenda' => $codigoPrendaCompra],
+                    [
+                        'credito_prendario_id' => null,
+                        'categoria_producto_id' => $categoriaId,
+                        'sucursal_id' => $sucursal->id,
+                        'tipo_ingreso' => 'compra_directa',
+                        'descripcion' => mb_substr(trim((string) ($data['descripcion'] ?? 'INVENTARIO MIG')), 0, 500),
+                        'marca' => !empty($data['marca']) ? trim((string) $data['marca']) : null,
+                        'modelo' => !empty($data['modelo']) ? trim((string) $data['modelo']) : null,
+                        'serie' => !empty($data['serie']) ? trim((string) $data['serie']) : null,
+                        'condicion' => 'buena',
+                        'valor_estimado_cliente' => $valorTas,
+                        'valor_tasacion' => $valorTas,
+                        'valor_prestamo' => $montoCosto,
+                        'valor_venta' => $precioVenta > 0 ? $precioVenta : ($valorTas > 0 ? $valorTas : null),
+                        'estado' => 'en_venta',
+                        'fecha_ingreso' => !empty($data['fecha_compra']) ? trim((string) $data['fecha_compra']) : now()->toDateString(),
+                        'observaciones' => trim('Migración #1 compra=' . $compra->codigo_compra . (!empty($data['cliente_nombre']) ? ' | cliente=' . $data['cliente_nombre'] : '')),
+                    ]
+                );
                 $this->loteIds['prendas_created'][] = (int) $prendaVenta->id;
                 break;
 

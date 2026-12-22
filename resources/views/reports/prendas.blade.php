@@ -165,9 +165,12 @@
                     <td><span class="status-badge">{{ str_replace('_', ' ', strtoupper($prenda->estado)) }}</span></td>
                     <td class="text-right money">Q{{ number_format($prenda->valor_tasacion ?? 0, 2) }}</td>
                     <td class="text-right money">Q{{ number_format($prenda->valor_prestamo ?? 0, 2) }}</td>
+                    @php
+                        $precioVentaItem = (float) ($prenda->valor_venta ?? $prenda->precio_venta ?? 0);
+                    @endphp
                     <td class="text-right money">
-                        @if($prenda->precio_venta)
-                            Q{{ number_format($prenda->precio_venta, 2) }}
+                        @if($precioVentaItem > 0)
+                            Q{{ number_format($precioVentaItem, 2) }}
                         @else
                             -
                         @endif
@@ -177,6 +180,22 @@
                 </tr>
             @endforeach
         </tbody>
+        @php
+            $totalAvaluoRep = $prendas->sum(fn($p) => (float) ($p->valor_tasacion ?? 0));
+            $totalPrestamoRep = $prendas->sum(fn($p) => (float) ($p->valor_prestamo ?? 0));
+            $totalVentaRep = $prendas->sum(fn($p) => (float) ($p->valor_venta ?? $p->precio_venta ?? 0));
+        @endphp
+        <tfoot>
+            <tr style="background-color: #e9ecef; font-weight: bold; border-top: 2px solid #000;">
+                <td colspan="9" style="font-size: 8px; padding: 5px 4px;">
+                    No. Prendas: {{ $prendas->count() }}
+                </td>
+                <td class="text-right money" style="font-size: 8px;">Q{{ number_format($totalAvaluoRep, 2) }}</td>
+                <td class="text-right money" style="font-size: 8px;">Q{{ number_format($totalPrestamoRep, 2) }}</td>
+                <td class="text-right money" style="font-size: 8px;">Q{{ number_format($totalVentaRep, 2) }}</td>
+                <td colspan="2"></td>
+            </tr>
+        </tfoot>
     </table>
 </body>
 </html>
