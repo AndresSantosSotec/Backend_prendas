@@ -127,13 +127,29 @@ class VentaPlanPagoController extends Controller
                 $query->whereDate('fecha_venta', '<=', $request->fecha_hasta);
             }
 
-            if ($request->has('busqueda')) {
-                $busqueda = $request->busqueda;
+            if ($request->filled('busqueda')) {
+                $busqueda = trim((string) $request->busqueda);
                 $query->where(function ($q) use ($busqueda) {
                     $q->where('codigo_venta', 'like', "%{$busqueda}%")
+                        ->orWhere('numero_documento', 'like', "%{$busqueda}%")
                         ->orWhere('cliente_nombre', 'like', "%{$busqueda}%")
                         ->orWhereHas('cliente', function ($qq) use ($busqueda) {
-                            $qq->where('nombre_completo', 'like', "%{$busqueda}%");
+                            $qq->where('nombres', 'like', "%{$busqueda}%")
+                                ->orWhere('apellidos', 'like', "%{$busqueda}%")
+                                ->orWhereRaw("CONCAT(COALESCE(nombres, ''), ' ', COALESCE(apellidos, '')) LIKE ?", ["%{$busqueda}%"])
+                                ->orWhere('dpi', 'like', "%{$busqueda}%");
+                        })
+                        ->orWhereHas('detalles', function ($qd) use ($busqueda) {
+                            $qd->where('descripcion', 'like', "%{$busqueda}%")
+                                ->orWhere('codigo', 'like', "%{$busqueda}%")
+                                ->orWhere('observaciones', 'like', "%{$busqueda}%")
+                                ->orWhereHas('prenda', function ($qp) use ($busqueda) {
+                                    $qp->where('descripcion', 'like', "%{$busqueda}%")
+                                        ->orWhere('codigo_prenda', 'like', "%{$busqueda}%")
+                                        ->orWhere('marca', 'like', "%{$busqueda}%")
+                                        ->orWhere('modelo', 'like', "%{$busqueda}%")
+                                        ->orWhere('serie', 'like', "%{$busqueda}%");
+                                });
                         });
                 });
             }
