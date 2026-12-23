@@ -43,6 +43,12 @@ class PagoService
         $fechaCalculo = $fechaCalculo ?? Carbon::now();
         $fechaBase = $credito->fecha_ultimo_pago ?? $credito->fecha_desembolso;
 
+        if (!$fechaBase && $this->debeUsarInteresEscalonadoSemanal($credito) && $credito->fecha_vencimiento) {
+            // Créditos migrados sin fecha_desembolso: deducir inicio de ciclo como fecha_vencimiento - plazo_dias (28 días)
+            $plazoCiclo = ((int) ($credito->plazo_dias ?? 28)) > 0 ? (int) $credito->plazo_dias : 28;
+            $fechaBase = Carbon::parse($credito->fecha_vencimiento)->subDays($plazoCiclo);
+        }
+
         if (!$fechaBase) {
             $fechaBase = $credito->fecha_solicitud ?? Carbon::now();
         }
@@ -125,7 +131,8 @@ class PagoService
             }
 
             // Regla de interés escalonado semanal (Crediprendas / config credito_interes_escalonado_semanal):
-            // Días 1-7 = 1 semana, 8-14 = 2 semanas, 15-21 = 3 semanas, 22-28+ = 4 semanas completas (+ mora si venció).
+            // - Días 1-28: bloques de 7 días (1, 2, 3 o 4 semanas), sin mora.
+            // - Días > 28 (vencido): 4 semanas + días adicionales a tasa diaria (tasa_semanal / 7), sin doble mora de cuota #1.
             $interesDiarioHabilitado = false;
             $diasEfectivos = $diasTranscurridos;
 
@@ -135,6 +142,9 @@ class PagoService
                 $interesPorPeriodo = $calculoSemanal['interes'];
                 $cuotaInteres = $calculoSemanal['interes'];
                 $periodosCobrar = $calculoSemanal['semanas'];
+                $diasMora = $calculoSemanal['dias_vencidos'];
+                $moraTotal = 0.0;
+                $cuotaMora = 0.0;
             } else {
                 // Interés diario solo si aplica. Con tasa por período directa (PrendaMás quincenal)
                 // o créditos semanal/quincenal: respetar el interés del plan (ej. Q68.76),
@@ -311,6 +321,8 @@ class PagoService
             $calculoSemanal = $this->calcularInteresEscalonadoSemanal($credito, (float) $credito->capital_pendiente, $diasTranscurridos);
             $interesDevengado = $calculoSemanal['interes'];
             $periodosCobrar = $calculoSemanal['semanas'];
+            $diasMora = $calculoSemanal['dias_vencidos'];
+            $moraDevengada = 0.0;
         } elseif ($interesDiarioHabilitado) {
             $tasaDiaria = (($credito->tasa_interes / 100) / 30);
             $interesDevengado = round((float) $credito->capital_pendiente * $tasaDiaria * $diasEfectivos, 2);
@@ -503,7 +515,7 @@ class PagoService
      * 'credito_interes_escalonado_semanal' en configuraciones_sistema):
      * - Días 1-7: 1 semana, 8-14: 2 semanas, 15-21: 3 semanas, 22-28+: 4 semanas completas.
      */
-    private function debeUsarInteresEscalonadoSemanal(?CreditoPrendario $credito = null): bool
+    public function debeUsarInteresEscalonadoSemanal(?CreditoPrendario $credito = null): bool
     {
         try {
             $configVal = ConfiguracionSistema::obtener('credito_interes_escalonado_semanal', null);
@@ -516,12 +528,14 @@ class PagoService
     }
 
     /**
-     * Calcula el interés escalonado por semana (1..4 semanas en bloques de 7 días).
-     * Soporta tanto créditos con tasa semanal directa (ej. 2.80%) como migrados con tasa de 28 días/mensual (ej. 11.20% / 4 = 2.80%).
+     * Calcula el interés escalonado por semana (estilo PrendaFlex / Crediprendas):
+     * - Dentro de los 28 días: bloques cerrados de 7 días (1, 2, 3 o 4 semanas).
+     * - Pasados los 28 días: 4 semanas completas + días adicionales a tasa diaria (tasa_semanal / 7).
+     * Soporta tanto créditos con tasa semanal directa (ej. 2.80%, 3.92%) como migrados con tasa de 28 días/mensual (ej. 11.20% / 4).
      */
     private function calcularInteresEscalonadoSemanal(CreditoPrendario $credito, float $capitalPendiente, int $diasTranscurridos): array
     {
-        $semanas = (int) min(4, max(1, ceil(max(1, $diasTranscurridos) / 7)));
+        $dias = max(1, $diasTranscurridos);
         $tasa = (float) ($credito->tasa_interes ?? 0);
         $tipo = strtolower((string) ($credito->tipo_interes ?? 'mensual'));
 
@@ -533,10 +547,20 @@ class PagoService
             default => ($tasa / 100) / 4,
         };
 
-        $interes = round(max(0, $capitalPendiente) * $tasaSemanalDecimal * $semanas, 2);
+        if ($dias <= 28) {
+            $semanas = (int) min(4, max(1, ceil($dias / 7)));
+            $interes = round(max(0, $capitalPendiente) * $tasaSemanalDecimal * $semanas, 2);
+            $diasVencidos = 0;
+        } else {
+            // Pasado el día 28: 4 semanas (28 días) + días adicionales a tasa diaria (tasa_semanal / 7)
+            $semanas = (int) ceil($dias / 7);
+            $interes = round(max(0, $capitalPendiente) * ($tasaSemanalDecimal / 7) * $dias, 2);
+            $diasVencidos = $dias - 28;
+        }
 
         return [
             'semanas' => $semanas,
+            'dias_vencidos' => $diasVencidos,
             'tasa_semanal_decimal' => $tasaSemanalDecimal,
             'interes' => $interes,
         ];

@@ -29,6 +29,16 @@ class MoraService
      */
     public function recalcularMoraCredito(CreditoPrendario $credito, ?Carbon $fechaCalculo = null): array
     {
+        // En Crediprendas (interés escalonado semanal estilo PrendaFlex), los días pasados del vencimiento
+        // se calculan como interés diario (tasa_semanal / 7) en PagoService y NO como mora separada en cuotas.
+        if (app(\App\Services\PagoService::class)->debeUsarInteresEscalonadoSemanal($credito)) {
+            return [
+                'cuotas_actualizadas' => 0,
+                'mora_total_generada' => 0.0,
+                'dias_mora_max' => 0,
+            ];
+        }
+
         $fechaCalculo = $fechaCalculo ?? Carbon::now()->startOfDay();
         $diasGracia = 0; // Para Créditos Prendarios NO se aplican días de gracia
         $moraConfig = $this->resolverConfiguracionMora($credito);

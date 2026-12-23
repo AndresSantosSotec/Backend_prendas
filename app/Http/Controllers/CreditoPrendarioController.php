@@ -1121,6 +1121,20 @@ class CreditoPrendarioController extends Controller
         $capitalPendiente = $this->calcularCapitalPendienteReal($credito);
         $interesesPendientes = $this->calcularInteresesPendientesReales($credito);
 
+        $estadosSinMora = ['pagado', 'cancelado', 'liquidado', 'anulado', 'rechazado', 'incobrable'];
+        $moraPendienteFmt = (float) ($credito->mora_generada - $credito->mora_pagada);
+        $diasMoraFmt = $credito->dias_mora;
+
+        if (!in_array($credito->estado, $estadosSinMora, true)) {
+            $pagoSvc = app(\App\Services\PagoService::class);
+            if ($pagoSvc->debeUsarInteresEscalonadoSemanal($credito)) {
+                $deudaReal = $pagoSvc->calcularDeudaAlDia($credito);
+                $interesesPendientes = (float) ($deudaReal['interes_acumulado'] ?? $interesesPendientes);
+                $moraPendienteFmt = (float) ($deudaReal['mora_acumulada'] ?? 0.0);
+                $diasMoraFmt = (int) ($deudaReal['dias_mora'] ?? 0);
+            }
+        }
+
         return [
             'id' => (string) $credito->id,
             'numero_credito' => $credito->numero_credito,
@@ -1150,13 +1164,13 @@ class CreditoPrendarioController extends Controller
             'intereses_pendientes' => $interesesPendientes, // Calcular intereses pendientes
             'mora_generada' => (float) $credito->mora_generada,
             'mora_pagada' => (float) $credito->mora_pagada,
-            'mora_pendiente' => (float) ($credito->mora_generada - $credito->mora_pagada), // Calcular mora pendiente
+            'mora_pendiente' => $moraPendienteFmt, // Calcular mora pendiente
             'tasa_interes' => (float) $credito->tasa_interes,
             'tasa_mora' => (float) $credito->tasa_mora,
             'tipo_mora' => $credito->tipo_mora ?? 'porcentaje',
             'mora_monto_fijo' => $credito->mora_monto_fijo ? (float) $credito->mora_monto_fijo : null,
             'plazo_dias' => $credito->plazo_dias,
-            'dias_mora' => $credito->dias_mora,
+            'dias_mora' => $diasMoraFmt,
             'prendas' => $credito->prendas->map(function ($prenda) {
                 return [
                     'id' => (string) $prenda->id,
@@ -1269,6 +1283,17 @@ class CreditoPrendarioController extends Controller
 
         // Recalcular mora pendiente en tiempo real si hay días de mora
         $moraPendiente = $this->calcularMoraPendienteRealtime($credito, $diasMoraRealtime);
+
+        $estadosSinMora = ['pagado', 'cancelado', 'liquidado', 'anulado', 'rechazado', 'incobrable'];
+        if (!in_array($credito->estado, $estadosSinMora, true)) {
+            $pagoSvc = app(\App\Services\PagoService::class);
+            if ($pagoSvc->debeUsarInteresEscalonadoSemanal($credito)) {
+                $deudaReal = $pagoSvc->calcularDeudaAlDia($credito);
+                $interesesPendientes = (float) ($deudaReal['interes_acumulado'] ?? $interesesPendientes);
+                $moraPendiente = (float) ($deudaReal['mora_acumulada'] ?? 0.0);
+                $diasMoraRealtime = (int) ($deudaReal['dias_mora'] ?? 0);
+            }
+        }
 
         return [
             'id' => (string) $credito->id,
