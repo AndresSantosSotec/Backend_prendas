@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\ReporteTablaExport;
 use App\Models\Compra;
 use App\Models\CreditoMovimiento;
 use App\Models\CreditoPrendario;
@@ -13,6 +14,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Maatwebsite\Excel\Facades\Excel;
 
 class ReporteEmpenosController extends Controller
 {
@@ -30,6 +32,8 @@ class ReporteEmpenosController extends Controller
         $fechaFin = $request->input('fecha_fin') ?? $request->input('fecha_hasta') ?? $fechaInicio;
         $sucursalId = $request->input('sucursal_id');
         $estado = $request->input('estado');
+        $categoriaId = $request->input('categoria_id');
+        $buscar = trim((string) $request->input('buscar', ''));
 
         $query = CreditoPrendario::with(['cliente', 'sucursal', 'prendas.categoriaProducto', 'tasador'])
             ->whereNotIn('estado', ['anulado', 'rechazado'])
@@ -47,6 +51,23 @@ class ReporteEmpenosController extends Controller
 
         if ($estado && $estado !== 'todos') {
             $query->where('estado', $estado);
+        }
+
+        if ($categoriaId && $categoriaId !== 'todas') {
+            $query->whereHas('prendas', fn ($qp) => $qp->where('categoria_producto_id', (int) $categoriaId));
+        }
+
+        if ($buscar !== '') {
+            $like = '%' . $buscar . '%';
+            $query->where(function ($q) use ($like) {
+                $q->where('numero_credito', 'like', $like)
+                    ->orWhereHas('cliente', function ($qcl) use ($like) {
+                        $qcl->where('nombres', 'like', $like)
+                            ->orWhere('apellidos', 'like', $like)
+                            ->orWhere('codigo_cliente', 'like', $like);
+                    })
+                    ->orWhereHas('prendas', fn ($qp) => $qp->where('descripcion', 'like', $like)->orWhere('codigo_prenda', 'like', $like));
+            });
         }
 
         $creditos = $query->orderByDesc('fecha_desembolso')->orderByDesc('id')->get();
@@ -123,6 +144,12 @@ class ReporteEmpenosController extends Controller
             'Préstamo Promedio' => 'Q ' . number_format($data['estadisticas']['promedio_prestamo'], 2),
         ];
 
+        $totales = [
+            '', '', 'TOTALES', $data['estadisticas']['total_contratos'] . ' contratos', '', '', '', '',
+            'Q ' . number_format($data['estadisticas']['total_avaluo'], 2),
+            'Q ' . number_format($data['estadisticas']['total_prestado'], 2),
+        ];
+
         return $this->renderTablaPDF(
             'Reporte de Empeños Diarios (Colocación)',
             "Período: {$data['fechaInicio']} al {$data['fechaFin']}",
@@ -130,30 +157,57 @@ class ReporteEmpenosController extends Controller
             $headers,
             $rows,
             'reporte-empenos-diarios-' . $data['fechaInicio'] . '-al-' . $data['fechaFin'] . '.pdf',
-            [8, 9]
+            [8, 9],
+            $totales
         );
     }
 
     public function generarExcelEmpenosDiarios(Request $request)
     {
         $data = $this->buildEmpenosDiariosData($request);
+        $usuario = Auth::user()?->name ?? 'Sistema';
         $headers = ['Fecha', 'No. Crédito', 'Cliente', 'Código Cliente', 'Categoría', 'Prendas', 'Tasa %', 'Tipo Interés', 'Plazo (días)', 'Vencimiento', 'Estado', 'Avalúo', 'Monto Prestado', 'Sucursal'];
         $rows = array_map(fn ($it) => [
             $it['fecha'], $it['numero_credito'], $it['cliente'], $it['cliente_codigo'],
-            $it['categoria'], $it['prendas'], $it['tasa_interes'], $it['tipo_interes'],
-            $it['plazo_dias'], $it['fecha_vencimiento'], $it['estado'],
-            number_format($it['valor_tasacion'], 2, '.', ''),
-            number_format($it['monto_prestado'], 2, '.', ''),
+            $it['categoria'], $it['prendas'], (float) ($it['tasa_interes'] ?? 0), $it['tipo_interes'],
+            (int) ($it['plazo_dias'] ?? 0), $it['fecha_vencimiento'], $it['estado'],
+            (float) ($it['valor_tasacion'] ?? 0),
+            (float) ($it['monto_prestado'] ?? 0),
             $it['sucursal'],
         ], $data['items']);
-        $rows[] = [
+
+        $summaryRows = [[
             'TOTALES', $data['estadisticas']['total_contratos'] . ' contratos', '', '', '', '', '', '', '', '', '',
-            number_format($data['estadisticas']['total_avaluo'], 2, '.', ''),
-            number_format($data['estadisticas']['total_prestado'], 2, '.', ''),
+            (float) ($data['estadisticas']['total_avaluo'] ?? 0),
+            (float) ($data['estadisticas']['total_prestado'] ?? 0),
             '',
+        ]];
+
+        $kpis = [
+            'Total Contratos' => (int) ($data['estadisticas']['total_contratos'] ?? 0),
+            'Total Avalúo' => (float) ($data['estadisticas']['total_avaluo'] ?? 0),
+            'Total Desembolsado' => (float) ($data['estadisticas']['total_prestado'] ?? 0),
+            'Préstamo Promedio' => (float) ($data['estadisticas']['promedio_prestamo'] ?? 0),
         ];
 
-        return $this->streamCsv('Reporte_Empenos_Diarios_' . $data['fechaInicio'] . '_al_' . $data['fechaFin'] . '.csv', $headers, $rows);
+        $fileName = 'Reporte_Empenos_Diarios_' . $data['fechaInicio'] . '_al_' . $data['fechaFin'] . '.xlsx';
+
+        return Excel::download(
+            new ReporteTablaExport(
+                'Empeños Diarios',
+                'Reporte de Empeños Diarios (Colocación)',
+                "Período: {$data['fechaInicio']} al {$data['fechaFin']}",
+                $kpis,
+                $headers,
+                $rows,
+                $summaryRows,
+                [11, 12],
+                [6],
+                $usuario
+            ),
+            $fileName,
+            \Maatwebsite\Excel\Excel::XLSX
+        );
     }
 
     // =========================================================================
@@ -164,6 +218,9 @@ class ReporteEmpenosController extends Controller
     {
         $sucursalId = $request->input('sucursal_id');
         $diasEnajenacion = (int) ($request->input('dias_enajenacion') ?: 14);
+        $categoriaId = $request->input('categoria_id');
+        $soloRemate = (string) $request->input('solo_remate', 'todos');
+        $buscar = trim((string) $request->input('buscar', ''));
         $hoy = Carbon::now()->startOfDay();
 
         $query = CreditoPrendario::with(['cliente', 'sucursal', 'prendas.categoriaProducto'])
@@ -173,6 +230,23 @@ class ReporteEmpenosController extends Controller
 
         if ($sucursalId && $sucursalId !== 'todas') {
             $query->where('sucursal_id', (int) $sucursalId);
+        }
+
+        if ($categoriaId && $categoriaId !== 'todas') {
+            $query->whereHas('prendas', fn ($qp) => $qp->where('categoria_producto_id', (int) $categoriaId));
+        }
+
+        if ($buscar !== '') {
+            $like = '%' . $buscar . '%';
+            $query->where(function ($q) use ($like) {
+                $q->where('numero_credito', 'like', $like)
+                    ->orWhereHas('cliente', function ($qcl) use ($like) {
+                        $qcl->where('nombres', 'like', $like)
+                            ->orWhere('apellidos', 'like', $like)
+                            ->orWhere('telefono', 'like', $like);
+                    })
+                    ->orWhereHas('prendas', fn ($qp) => $qp->where('descripcion', 'like', $like)->orWhere('codigo_prenda', 'like', $like));
+            });
         }
 
         $creditos = $query->orderBy('fecha_vencimiento', 'asc')->get();
@@ -202,6 +276,12 @@ class ReporteEmpenosController extends Controller
                 'sucursal' => $c->sucursal?->nombre ?? '—',
             ];
         })->values()->all();
+
+        if ($soloRemate === 'listos') {
+            $items = array_values(array_filter($items, fn ($i) => $i['listo_remate']));
+        } elseif ($soloRemate === 'en_atraso') {
+            $items = array_values(array_filter($items, fn ($i) => !$i['listo_remate']));
+        }
 
         $estadisticas = [
             'total_vencidos' => count($items),
@@ -251,6 +331,14 @@ class ReporteEmpenosController extends Controller
             'Total Adeudado' => 'Q ' . number_format($data['estadisticas']['total_adeudado'], 2),
         ];
 
+        $totales = [
+            '', 'TOTALES', $data['estadisticas']['total_vencidos'] . ' vencidos', '', '', '', '',
+            'Q ' . number_format($data['estadisticas']['capital_en_riesgo'], 2),
+            'Q ' . number_format($data['estadisticas']['interes_acumulado'], 2),
+            'Q ' . number_format($data['estadisticas']['total_adeudado'], 2),
+            $data['estadisticas']['listos_remate'] . ' remate',
+        ];
+
         return $this->renderTablaPDF(
             'Reporte de Contratos Vencidos y Próximos a Remate',
             'Corte al ' . now()->format('d/m/Y') . " | Regla enajenación: {$data['diasEnajenacion']} días",
@@ -258,33 +346,60 @@ class ReporteEmpenosController extends Controller
             $headers,
             $rows,
             'reporte-vencidos-remate-' . now()->format('Y-m-d') . '.pdf',
-            [7, 8, 9]
+            [7, 8, 9],
+            $totales
         );
     }
 
     public function generarExcelVencidos(Request $request)
     {
         $data = $this->buildVencidosData($request);
+        $usuario = Auth::user()?->name ?? 'Sistema';
         $headers = ['No. Crédito', 'Cliente', 'Teléfono', 'Prendas', 'Fecha Vencimiento', 'Días Atraso', 'Capital Pendiente', 'Interés Pendiente', 'Mora Pendiente', 'Total Adeudado', 'Estado Remate', 'Sucursal'];
         $rows = array_map(fn ($it) => [
             $it['numero_credito'], $it['cliente'], $it['telefono'], $it['prendas'],
-            $it['fecha_vencimiento'], $it['dias_atraso'],
-            number_format($it['capital_pendiente'], 2, '.', ''),
-            number_format($it['interes_pendiente'], 2, '.', ''),
-            number_format($it['mora_pendiente'], 2, '.', ''),
-            number_format($it['total_adeudado'], 2, '.', ''),
+            $it['fecha_vencimiento'], (int) ($it['dias_atraso'] ?? 0),
+            (float) ($it['capital_pendiente'] ?? 0),
+            (float) ($it['interes_pendiente'] ?? 0),
+            (float) ($it['mora_pendiente'] ?? 0),
+            (float) ($it['total_adeudado'] ?? 0),
             $it['estado_remate'], $it['sucursal'],
         ], $data['items']);
-        $rows[] = [
+
+        $summaryRows = [[
             'TOTALES', $data['estadisticas']['total_vencidos'] . ' vencidos', '', '', '', '',
-            number_format($data['estadisticas']['capital_en_riesgo'], 2, '.', ''),
-            number_format($data['estadisticas']['interes_acumulado'], 2, '.', ''),
-            '',
-            number_format($data['estadisticas']['total_adeudado'], 2, '.', ''),
+            (float) ($data['estadisticas']['capital_en_riesgo'] ?? 0),
+            (float) ($data['estadisticas']['interes_acumulado'] ?? 0),
+            0.0,
+            (float) ($data['estadisticas']['total_adeudado'] ?? 0),
             $data['estadisticas']['listos_remate'] . ' para remate', '',
+        ]];
+
+        $kpis = [
+            'Créditos Vencidos' => (int) ($data['estadisticas']['total_vencidos'] ?? 0),
+            'Listos para Remate' => (int) ($data['estadisticas']['listos_remate'] ?? 0),
+            'Capital en Riesgo' => (float) ($data['estadisticas']['capital_en_riesgo'] ?? 0),
+            'Total Adeudado' => (float) ($data['estadisticas']['total_adeudado'] ?? 0),
         ];
 
-        return $this->streamCsv('Reporte_Vencidos_Remate_' . now()->format('Y-m-d') . '.csv', $headers, $rows);
+        $fileName = 'Reporte_Vencidos_Remate_' . now()->format('Y-m-d') . '.xlsx';
+
+        return Excel::download(
+            new ReporteTablaExport(
+                'Vencidos y Remate',
+                'Reporte de Contratos Vencidos y Próximos a Remate',
+                'Corte al ' . now()->format('d/m/Y') . " | Regla enajenación: {$data['diasEnajenacion']} días",
+                $kpis,
+                $headers,
+                $rows,
+                $summaryRows,
+                [6, 7, 8, 9],
+                [],
+                $usuario
+            ),
+            $fileName,
+            \Maatwebsite\Excel\Excel::XLSX
+        );
     }
 
     // =========================================================================
@@ -294,12 +409,35 @@ class ReporteEmpenosController extends Controller
     private function buildCustodiaData(Request $request): array
     {
         $sucursalId = $request->input('sucursal_id');
+        $categoriaId = $request->input('categoria_id');
+        $buscar = trim((string) $request->input('buscar', ''));
 
         $query = Prenda::with(['categoriaProducto', 'creditoPrendario.cliente', 'sucursal'])
             ->where('estado', 'en_custodia');
 
         if ($sucursalId && $sucursalId !== 'todas') {
             $query->where('sucursal_id', (int) $sucursalId);
+        }
+
+        if ($categoriaId && $categoriaId !== 'todas') {
+            $query->where('categoria_producto_id', (int) $categoriaId);
+        }
+
+        if ($buscar !== '') {
+            $like = '%' . $buscar . '%';
+            $query->where(function ($q) use ($like) {
+                $q->where('codigo_prenda', 'like', $like)
+                    ->orWhere('descripcion', 'like', $like)
+                    ->orWhere('ubicacion_fisica', 'like', $like)
+                    ->orWhere('seccion', 'like', $like)
+                    ->orWhereHas('creditoPrendario', function ($qc) use ($like) {
+                        $qc->where('numero_credito', 'like', $like)
+                            ->orWhereHas('cliente', function ($qcl) use ($like) {
+                                $qcl->where('nombres', 'like', $like)
+                                    ->orWhere('apellidos', 'like', $like);
+                            });
+                    });
+            });
         }
 
         $prendas = $query->orderByDesc('fecha_ingreso')->orderByDesc('id')->get();
@@ -372,6 +510,12 @@ class ReporteEmpenosController extends Controller
             'Total Avalúo' => 'Q ' . number_format($data['estadisticas']['total_avaluo'], 2),
         ];
 
+        $totales = [
+            '', 'TOTALES', $data['estadisticas']['total_prendas'] . ' prendas', '', '', '', '', '',
+            'Q ' . number_format($data['estadisticas']['total_costo_prestamo'], 2),
+            'Q ' . number_format($data['estadisticas']['total_avaluo'], 2),
+        ];
+
         return $this->renderTablaPDF(
             'Inventario de Prendas en Custodia (Bodega)',
             'Corte al ' . now()->format('d/m/Y'),
@@ -379,29 +523,55 @@ class ReporteEmpenosController extends Controller
             $headers,
             $rows,
             'inventario-prendas-custodia-' . now()->format('Y-m-d') . '.pdf',
-            [8, 9]
+            [8, 9],
+            $totales
         );
     }
 
     public function generarExcelCustodia(Request $request)
     {
         $data = $this->buildCustodiaData($request);
+        $usuario = Auth::user()?->name ?? 'Sistema';
         $headers = ['Código Prenda', 'No. Crédito', 'Cliente', 'Categoría', 'Descripción', 'Ubicación', 'Fecha Ingreso', 'Costo / Préstamo', 'Avalúo', 'Sucursal'];
         $rows = array_map(fn ($it) => [
             $it['codigo_prenda'], $it['numero_credito'], $it['cliente'], $it['categoria'],
             $it['descripcion'], $it['ubicacion'], $it['fecha_ingreso'],
-            number_format($it['valor_prestamo'], 2, '.', ''),
-            number_format($it['valor_tasacion'], 2, '.', ''),
+            (float) ($it['valor_prestamo'] ?? 0),
+            (float) ($it['valor_tasacion'] ?? 0),
             $it['sucursal'],
         ], $data['items']);
-        $rows[] = [
+
+        $summaryRows = [[
             'TOTALES', $data['estadisticas']['total_prendas'] . ' prendas', '', '', '', '', '',
-            number_format($data['estadisticas']['total_costo_prestamo'], 2, '.', ''),
-            number_format($data['estadisticas']['total_avaluo'], 2, '.', ''),
+            (float) ($data['estadisticas']['total_costo_prestamo'] ?? 0),
+            (float) ($data['estadisticas']['total_avaluo'] ?? 0),
             '',
+        ]];
+
+        $kpis = [
+            'Prendas en Custodia' => (int) ($data['estadisticas']['total_prendas'] ?? 0),
+            'Total Costo / Préstamo' => (float) ($data['estadisticas']['total_costo_prestamo'] ?? 0),
+            'Total Avalúo' => (float) ($data['estadisticas']['total_avaluo'] ?? 0),
         ];
 
-        return $this->streamCsv('Inventario_Prendas_Custodia_' . now()->format('Y-m-d') . '.csv', $headers, $rows);
+        $fileName = 'Inventario_Prendas_Custodia_' . now()->format('Y-m-d') . '.xlsx';
+
+        return Excel::download(
+            new ReporteTablaExport(
+                'Prendas en Custodia',
+                'Inventario de Prendas en Custodia (Bodega)',
+                'Corte al ' . now()->format('d/m/Y'),
+                $kpis,
+                $headers,
+                $rows,
+                $summaryRows,
+                [7, 8],
+                [],
+                $usuario
+            ),
+            $fileName,
+            \Maatwebsite\Excel\Excel::XLSX
+        );
     }
 
     // =========================================================================
@@ -519,6 +689,11 @@ class ReporteEmpenosController extends Controller
             'Flujo Neto Operativo' => 'Q ' . number_format($data['estadisticas']['flujo_neto'], 2),
         ];
 
+        $totales = [
+            '', 'FLUJO NETO OPERATIVO (Entradas - Salidas)', '', '',
+            'Q ' . number_format($data['estadisticas']['flujo_neto'], 2),
+        ];
+
         return $this->renderTablaPDF(
             'Resumen Ejecutivo / Cuadre Operativo Diario',
             "Período: {$data['fechaInicio']} al {$data['fechaFin']}",
@@ -526,26 +701,53 @@ class ReporteEmpenosController extends Controller
             $headers,
             $rows,
             'resumen-ejecutivo-' . $data['fechaInicio'] . '-al-' . $data['fechaFin'] . '.pdf',
-            [4]
+            [4],
+            $totales
         );
     }
 
     public function generarExcelResumenEjecutivo(Request $request)
     {
         $data = $this->buildResumenEjecutivoData($request);
+        $usuario = Auth::user()?->name ?? 'Sistema';
         $headers = ['Concepto / Rubro', 'Naturaleza', 'Operaciones', 'Monto'];
         $rows = array_map(fn ($r) => [
-            $r['rubro'], $r['tipo'], $r['cantidad'], number_format($r['monto'], 2, '.', ''),
+            $r['rubro'], $r['tipo'], (int) ($r['cantidad'] ?? 0), (float) ($r['monto'] ?? 0),
         ], $data['rubros']);
-        $rows[] = ['TOTAL ENTRADAS (+)', '', '', number_format($data['estadisticas']['total_entradas'], 2, '.', '')];
-        $rows[] = ['TOTAL SALIDAS (-)', '', '', number_format($data['estadisticas']['total_salidas'], 2, '.', '')];
-        $rows[] = ['FLUJO NETO OPERATIVO', '', '', number_format($data['estadisticas']['flujo_neto'], 2, '.', '')];
 
-        return $this->streamCsv('Resumen_Ejecutivo_' . $data['fechaInicio'] . '_al_' . $data['fechaFin'] . '.csv', $headers, $rows);
+        $summaryRows = [
+            ['TOTAL ENTRADAS (+)', '', '', (float) ($data['estadisticas']['total_entradas'] ?? 0)],
+            ['TOTAL SALIDAS (-)', '', '', (float) ($data['estadisticas']['total_salidas'] ?? 0)],
+            ['FLUJO NETO OPERATIVO', '', '', (float) ($data['estadisticas']['flujo_neto'] ?? 0)],
+        ];
+
+        $kpis = [
+            'Total Entradas' => (float) ($data['estadisticas']['total_entradas'] ?? 0),
+            'Total Salidas' => (float) ($data['estadisticas']['total_salidas'] ?? 0),
+        ];
+
+        $fileName = 'Resumen_Ejecutivo_' . $data['fechaInicio'] . '_al_' . $data['fechaFin'] . '.xlsx';
+
+        return Excel::download(
+            new ReporteTablaExport(
+                'Resumen Ejecutivo',
+                'Resumen Ejecutivo / Cuadre Operativo Diario',
+                "Período: {$data['fechaInicio']} al {$data['fechaFin']}",
+                $kpis,
+                $headers,
+                $rows,
+                $summaryRows,
+                [3],
+                [],
+                $usuario
+            ),
+            $fileName,
+            \Maatwebsite\Excel\Excel::XLSX
+        );
     }
 
     // =========================================================================
-    // HELPERS COMUNES PHP (DomPDF + CSV UTF-8)
+    // HELPER COMÚN PHP (DomPDF)
     // =========================================================================
 
     private function renderTablaPDF(
@@ -555,7 +757,8 @@ class ReporteEmpenosController extends Controller
         array $headers,
         array $rows,
         string $fileName,
-        array $rightAlignCols = []
+        array $rightAlignCols = [],
+        array $totalesRow = []
     ) {
         $empresa = env('EMPRESA_NOMBRE', 'Sistema de Gestión de Empeños');
         $usuario = Auth::user()?->name ?? 'Sistema';
@@ -585,36 +788,36 @@ class ReporteEmpenosController extends Controller
             $tbody = '<tr><td colspan="' . count($headers) . '" style="text-align:center;padding:16px;color:#666;">Sin registros para los filtros seleccionados.</td></tr>';
         }
 
+        $tfoot = '';
+        if (!empty($totalesRow)) {
+            $tfoot .= '<tfoot><tr>';
+            foreach ($totalesRow as $i => $cell) {
+                $align = in_array($i, $rightAlignCols, true) ? 'text-align:right;' : 'text-align:left;';
+                $tfoot .= '<td style="' . $align . '">' . e((string) $cell) . '</td>';
+            }
+            $tfoot .= '</tr></tfoot>';
+        }
+
         $html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
-            . 'body{font-family:DejaVu Sans,sans-serif;font-size:9px;color:#111;}'
-            . 'h2{margin:0 0 4px 0;font-size:14px;} .meta{color:#555;margin-bottom:10px;font-size:9px;}'
-            . '.kpis{width:100%;border-collapse:collapse;margin-bottom:12px;}'
-            . '.kpis td{border:1px solid #ddd;padding:6px 8px;background:#f8fafc;}'
+            . '@page{margin:14mm 10mm;}'
+            . 'body{font-family:DejaVu Sans,sans-serif;font-size:8.5px;color:#111;}'
+            . 'h2{margin:0 0 3px 0;font-size:13px;color:#1e3a8a;} .meta{color:#555;margin-bottom:8px;font-size:8.5px;}'
+            . '.kpis{width:100%;border-collapse:collapse;margin-bottom:10px;}'
+            . '.kpis td{border:1px solid #cbd5e1;padding:5px 8px;background:#f8fafc;}'
             . 'table.data{width:100%;border-collapse:collapse;}'
-            . 'table.data th{background:#1e293b;color:#fff;padding:5px;font-size:8.5px;}'
-            . 'table.data td{border-bottom:1px solid #e2e8f0;padding:4px 5px;}'
+            . 'table.data thead{display:table-header-group;}'
+            . 'table.data tr{page-break-inside:avoid;}'
+            . 'table.data th{background:#1e40af;color:#fff;padding:5px 4px;font-size:8px;}'
+            . 'table.data td{border-bottom:1px solid #e2e8f0;padding:4px;}'
+            . 'table.data tbody tr:nth-child(even){background:#f8fafc;}'
+            . 'table.data tfoot td{background:#f1f5f9;font-weight:bold;border-top:2px solid #1e40af;padding:5px 4px;}'
             . '</style></head><body>'
             . '<h2>' . e($empresa) . ' — ' . e($titulo) . '</h2>'
             . '<div class="meta">' . e($subtitulo) . ' | Generado por: ' . e($usuario) . ' | ' . e($generado) . '</div>'
             . '<table class="kpis"><tr>' . $kpisHtml . '</tr></table>'
-            . '<table class="data"><thead><tr>' . $ths . '</tr></thead><tbody>' . $tbody . '</tbody></table>'
+            . '<table class="data"><thead><tr>' . $ths . '</tr></thead><tbody>' . $tbody . '</tbody>' . $tfoot . '</table>'
             . '</body></html>';
 
         return Pdf::loadHTML($html)->setPaper('A4', 'landscape')->download($fileName);
-    }
-
-    private function streamCsv(string $fileName, array $headers, array $rows)
-    {
-        return response()->streamDownload(function () use ($headers, $rows) {
-            $out = fopen('php://output', 'w');
-            fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, $headers);
-            foreach ($rows as $row) {
-                fputcsv($out, $row);
-            }
-            fclose($out);
-        }, $fileName, [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-        ]);
     }
 }

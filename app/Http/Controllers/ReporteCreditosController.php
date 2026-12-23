@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\CreditoPrendario;
 use App\Services\PagoService;
 use App\Exports\CreditosVigentesExport;
+use App\Exports\ReporteTablaExport;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Maatwebsite\Excel\Facades\Excel;
 use Carbon\Carbon;
@@ -312,6 +313,7 @@ class ReporteCreditosController extends Controller
         $sucursalId = $request->input('sucursal_id');
         $tipoMovimiento = $request->input('tipo_movimiento');
         $formaPago = $request->input('forma_pago');
+        $buscar = trim((string) $request->input('buscar', ''));
 
         $query = \App\Models\CreditoMovimiento::with(['creditoPrendario.cliente', 'usuario', 'sucursal'])
             ->where('estado', 'activo')
@@ -329,6 +331,23 @@ class ReporteCreditosController extends Controller
 
         if ($formaPago && $formaPago !== 'todas') {
             $query->where('forma_pago', $formaPago);
+        }
+
+        if ($buscar !== '') {
+            $like = '%' . $buscar . '%';
+            $query->where(function ($q) use ($like) {
+                $q->where('numero_movimiento', 'like', $like)
+                    ->orWhere('observaciones', 'like', $like)
+                    ->orWhereHas('creditoPrendario', function ($qc) use ($like) {
+                        $qc->where('numero_credito', 'like', $like)
+                            ->orWhereHas('cliente', function ($qcl) use ($like) {
+                                $qcl->where('nombres', 'like', $like)
+                                    ->orWhere('apellidos', 'like', $like)
+                                    ->orWhere('codigo_cliente', 'like', $like);
+                            });
+                    })
+                    ->orWhereHas('usuario', fn ($qu) => $qu->where('name', 'like', $like));
+            });
         }
 
         $movimientos = $query->orderBy('fecha_movimiento', 'desc')
@@ -445,14 +464,18 @@ class ReporteCreditosController extends Controller
         }
 
         $html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
-            . 'body{font-family:DejaVu Sans,sans-serif;font-size:9px;color:#111;}'
-            . 'h2{margin:0 0 4px 0;font-size:14px;} .meta{color:#555;margin-bottom:10px;font-size:9px;}'
-            . '.kpis{width:100%;border-collapse:collapse;margin-bottom:12px;}'
-            . '.kpis td{border:1px solid #ddd;padding:6px 8px;background:#f8fafc;}'
+            . '@page{margin:14mm 10mm;}'
+            . 'body{font-family:DejaVu Sans,sans-serif;font-size:8.5px;color:#111;}'
+            . 'h2{margin:0 0 3px 0;font-size:13px;color:#1e3a8a;} .meta{color:#555;margin-bottom:8px;font-size:8.5px;}'
+            . '.kpis{width:100%;border-collapse:collapse;margin-bottom:10px;}'
+            . '.kpis td{border:1px solid #cbd5e1;padding:5px 8px;background:#f8fafc;}'
             . 'table.data{width:100%;border-collapse:collapse;}'
-            . 'table.data th{background:#1e293b;color:#fff;padding:5px;text-align:left;font-size:8.5px;}'
-            . 'table.data td{border-bottom:1px solid #e2e8f0;padding:4px 5px;}'
-            . 'tfoot td{background:#f1f5f9;font-weight:bold;border-top:2px solid #334155;}'
+            . 'table.data thead{display:table-header-group;}'
+            . 'table.data tr{page-break-inside:avoid;}'
+            . 'table.data th{background:#1e40af;color:#fff;padding:5px 4px;text-align:left;font-size:8px;}'
+            . 'table.data td{border-bottom:1px solid #e2e8f0;padding:4px;}'
+            . 'table.data tbody tr:nth-child(even){background:#f8fafc;}'
+            . 'tfoot td{background:#f1f5f9;font-weight:bold;border-top:2px solid #1e40af;padding:5px 4px;}'
             . '</style></head><body>'
             . '<h2>' . e($empresa) . ' — Reporte de Pagos de Empeños</h2>'
             . '<div class="meta">Período: ' . e($data['fecha_inicio']) . ' al ' . e($data['fecha_fin']) . ' | Generado por: ' . e($usuario) . ' | ' . e($generado) . '</div>'
@@ -483,47 +506,65 @@ class ReporteCreditosController extends Controller
         $data = $this->buildPagosData($request);
         $items = $data['items'];
         $est = $data['estadisticas'];
-        $fileName = 'Reporte_Pagos_Empenos_' . $data['fecha_inicio'] . '_al_' . $data['fecha_fin'] . '.csv';
+        $usuario = Auth::user()?->name ?? 'Sistema';
+        $fileName = 'Reporte_Pagos_Empenos_' . $data['fecha_inicio'] . '_al_' . $data['fecha_fin'] . '.xlsx';
 
-        return response()->streamDownload(function () use ($items, $est) {
-            $out = fopen('php://output', 'w');
-            // BOM UTF-8 para que Excel abra acentos y Q correctamente
-            fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, [
-                'Fecha / Hora', 'No. Movimiento', 'No. Crédito', 'Cliente', 'Tipo Pago',
-                'Forma Pago', 'Capital', 'Interés', 'Mora', 'Otros Cargos', 'Total Pagado',
-                'Cajero', 'Sucursal', 'Observaciones'
-            ]);
-            foreach ($items as $it) {
-                fputcsv($out, [
-                    $it['fecha_registro'] ?: $it['fecha_movimiento'],
-                    $it['numero_movimiento'],
-                    $it['numero_credito'],
-                    $it['cliente'],
-                    $it['tipo_label'],
-                    $it['forma_pago'],
-                    number_format($it['capital'], 2, '.', ''),
-                    number_format($it['interes'], 2, '.', ''),
-                    number_format($it['mora'], 2, '.', ''),
-                    number_format($it['otros_cargos'], 2, '.', ''),
-                    number_format($it['monto_total'], 2, '.', ''),
-                    $it['cajero'],
-                    $it['sucursal'],
-                    $it['observaciones'],
-                ]);
-            }
-            fputcsv($out, [
-                'TOTALES', '', '', $est['total_pagos'] . ' pagos', '', '',
-                number_format($est['total_capital'], 2, '.', ''),
-                number_format($est['total_interes'], 2, '.', ''),
-                number_format($est['total_mora'], 2, '.', ''),
-                number_format($est['total_otros'], 2, '.', ''),
-                number_format($est['total_recaudado'], 2, '.', ''),
-                '', '', ''
-            ]);
-            fclose($out);
-        }, $fileName, [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-        ]);
+        $headers = [
+            'Fecha / Hora', 'No. Movimiento', 'No. Crédito', 'Cliente', 'Tipo Pago',
+            'Forma Pago', 'Capital', 'Interés', 'Mora', 'Otros Cargos', 'Total Pagado',
+            'Cajero', 'Sucursal', 'Observaciones',
+        ];
+
+        $rows = array_map(fn ($it) => [
+            $it['fecha_registro'] ?: $it['fecha_movimiento'],
+            $it['numero_movimiento'],
+            $it['numero_credito'],
+            $it['cliente'],
+            $it['tipo_label'],
+            ucfirst((string) $it['forma_pago']),
+            (float) ($it['capital'] ?? 0),
+            (float) ($it['interes'] ?? 0),
+            (float) ($it['mora'] ?? 0),
+            (float) ($it['otros_cargos'] ?? 0),
+            (float) ($it['monto_total'] ?? 0),
+            $it['cajero'],
+            $it['sucursal'],
+            $it['observaciones'],
+        ], $items);
+
+        $summaryRows = [[
+            'TOTALES', '', '', $est['total_pagos'] . ' pagos', '', '',
+            (float) ($est['total_capital'] ?? 0),
+            (float) ($est['total_interes'] ?? 0),
+            (float) ($est['total_mora'] ?? 0),
+            (float) ($est['total_otros'] ?? 0),
+            (float) ($est['total_recaudado'] ?? 0),
+            '', '', '',
+        ]];
+
+        $kpis = [
+            'Total Pagos' => (int) ($est['total_pagos'] ?? 0),
+            'Capital' => (float) ($est['total_capital'] ?? 0),
+            'Interés' => (float) ($est['total_interes'] ?? 0),
+            'Mora' => (float) ($est['total_mora'] ?? 0),
+            'Total Recaudado' => (float) ($est['total_recaudado'] ?? 0),
+        ];
+
+        return Excel::download(
+            new ReporteTablaExport(
+                'Pagos de Empeños',
+                'Reporte de Pagos de Empeños',
+                'Período: ' . $data['fecha_inicio'] . ' al ' . $data['fecha_fin'],
+                $kpis,
+                $headers,
+                $rows,
+                $summaryRows,
+                [6, 7, 8, 9, 10],
+                [],
+                $usuario
+            ),
+            $fileName,
+            \Maatwebsite\Excel\Excel::XLSX
+        );
     }
 }
