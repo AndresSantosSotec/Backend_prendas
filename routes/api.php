@@ -435,6 +435,49 @@ Route::prefix('v1')->group(function () {
             Route::get('/reportes/empenos/resumen-ejecutivo/pdf', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarPDFResumenEjecutivo']);
             Route::get('/reportes/empenos/resumen-ejecutivo/excel', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarExcelResumenEjecutivo']);
 
+            Route::get('/reportes/empenos/refrendos/vista-previa', [\App\Http\Controllers\ReporteEmpenosController::class, 'vistaPreviaRefrendos']);
+            Route::get('/reportes/empenos/refrendos/pdf', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarPDFRefrendos']);
+            Route::get('/reportes/empenos/refrendos/excel', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarExcelRefrendos']);
+
+            Route::get('/reportes/empenos/desempenos/vista-previa', [\App\Http\Controllers\ReporteEmpenosController::class, 'vistaPreviaDesempenos']);
+            Route::get('/reportes/empenos/desempenos/pdf', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarPDFDesempenos']);
+            Route::get('/reportes/empenos/desempenos/excel', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarExcelDesempenos']);
+
+            Route::get('/reportes/empenos/rentabilidad-categoria/vista-previa', [\App\Http\Controllers\ReporteEmpenosController::class, 'vistaPreviaRentabilidadCategoria']);
+            Route::get('/reportes/empenos/rentabilidad-categoria/pdf', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarPDFRentabilidadCategoria']);
+            Route::get('/reportes/empenos/rentabilidad-categoria/excel', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarExcelRentabilidadCategoria']);
+
+            Route::get('/reportes/empenos/arqueo-cajero/vista-previa', [\App\Http\Controllers\ReporteEmpenosController::class, 'vistaPreviaArqueoCajero']);
+            Route::get('/reportes/empenos/arqueo-cajero/pdf', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarPDFArqueoCajero']);
+            Route::get('/reportes/empenos/arqueo-cajero/excel', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarExcelArqueoCajero']);
+
+            // Reportes Gerenciales, Cobranza y Auditoría (100% PHP: Vista Previa + Excel .xlsx + PDF DomPDF)
+            Route::get('/reportes/empenos/antiguedad-cartera/vista-previa', [\App\Http\Controllers\ReporteGerencialController::class, 'vistaPreviaAntiguedadCartera']);
+            Route::get('/reportes/empenos/antiguedad-cartera/pdf', [\App\Http\Controllers\ReporteGerencialController::class, 'generarPDFAntiguedadCartera']);
+            Route::get('/reportes/empenos/antiguedad-cartera/excel', [\App\Http\Controllers\ReporteGerencialController::class, 'generarExcelAntiguedadCartera']);
+
+            Route::get('/reportes/empenos/proximos-vencer/vista-previa', [\App\Http\Controllers\ReporteGerencialController::class, 'vistaPreviaProximosVencer']);
+            Route::get('/reportes/empenos/proximos-vencer/pdf', [\App\Http\Controllers\ReporteGerencialController::class, 'generarPDFProximosVencer']);
+            Route::get('/reportes/empenos/proximos-vencer/excel', [\App\Http\Controllers\ReporteGerencialController::class, 'generarExcelProximosVencer']);
+
+            Route::get('/reportes/empenos/auditoria-descuentos/vista-previa', [\App\Http\Controllers\ReporteGerencialController::class, 'vistaPreviaAuditoriaDescuentos']);
+            Route::get('/reportes/empenos/auditoria-descuentos/pdf', [\App\Http\Controllers\ReporteGerencialController::class, 'generarPDFAuditoriaDescuentos']);
+            Route::get('/reportes/empenos/auditoria-descuentos/excel', [\App\Http\Controllers\ReporteGerencialController::class, 'generarExcelAuditoriaDescuentos']);
+
+            Route::get('/reportes/empenos/remates-ventas/vista-previa', [\App\Http\Controllers\ReporteGerencialController::class, 'vistaPreviaRematesVentas']);
+            Route::get('/reportes/empenos/remates-ventas/pdf', [\App\Http\Controllers\ReporteGerencialController::class, 'generarPDFRematesVentas']);
+            Route::get('/reportes/empenos/remates-ventas/excel', [\App\Http\Controllers\ReporteGerencialController::class, 'generarExcelRematesVentas']);
+
+            Route::get('/reportes/empenos/top-clientes/vista-previa', [\App\Http\Controllers\ReporteGerencialController::class, 'vistaPreviaTopClientes']);
+            Route::get('/reportes/empenos/top-clientes/pdf', [\App\Http\Controllers\ReporteGerencialController::class, 'generarPDFTopClientes']);
+            Route::get('/reportes/empenos/top-clientes/excel', [\App\Http\Controllers\ReporteGerencialController::class, 'generarExcelTopClientes']);
+
+            Route::get('/reportes/empenos/comparativo-sucursales/vista-previa', [\App\Http\Controllers\ReporteGerencialController::class, 'vistaPreviaComparativoSucursales']);
+            Route::get('/reportes/empenos/comparativo-sucursales/pdf', [\App\Http\Controllers\ReporteGerencialController::class, 'generarPDFComparativoSucursales']);
+            Route::get('/reportes/empenos/comparativo-sucursales/excel', [\App\Http\Controllers\ReporteGerencialController::class, 'generarExcelComparativoSucursales']);
+
+            Route::get('/reportes/empenos/paquete-gerencial/excel', [\App\Http\Controllers\ReporteGerencialController::class, 'generarPaqueteGerencialExcel']);
+
             // Cotizaciones
             Route::get('/cotizaciones', [\App\Http\Controllers\CotizacionController::class, 'index']);
             Route::post('/cotizaciones', [\App\Http\Controllers\CotizacionController::class, 'store']);
