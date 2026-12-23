@@ -1747,16 +1747,7 @@ class CreditoPrendarioController extends Controller
         // Antes, si la config existía en false, cortaba aquí y calculaba mal (Q8.06 en vez de Q32.24).
 
         // 1) Organización / URL PrendaMás
-        if (static::esOrganizacionPrendamas()) {
-            return true;
-        }
-
-        // 2) Plan PM-* o códigos legacy
-        if (static::esPlanCatalogoPrendamas($planIdOObjeto)) {
-            return true;
-        }
-
-        // 3) Config explícita del tenant
+        // 1) Config explícita del tenant en configuraciones_sistema (controlada desde Productos Crediticios)
         try {
             if (\Illuminate\Support\Facades\Schema::hasTable('configuraciones_sistema')) {
                 $configVal = ConfiguracionSistema::obtener('credito_tasa_por_periodo_directa', null);
@@ -1765,6 +1756,16 @@ class CreditoPrendarioController extends Controller
                 }
             }
         } catch (\Throwable) {}
+
+        // 2) Fallback por tenant PrendaMás o Crediprendas: tasa directa por período por defecto
+        if (static::esOrganizacionPrendamas() || static::esOrganizacionCrediprendas()) {
+            return true;
+        }
+
+        // 3) Plan PM-* o códigos legacy
+        if (static::esPlanCatalogoPrendamas($planIdOObjeto)) {
+            return true;
+        }
 
         // 4) Variable de entorno
         if (filter_var(env('CREDITO_TASA_POR_PERIODO_DIRECTA', false), FILTER_VALIDATE_BOOLEAN)) {
@@ -1785,6 +1786,17 @@ class CreditoPrendarioController extends Controller
             || str_contains($appUrl, 'predamas')
             || str_contains($apiUrl, 'prendamas')
             || str_contains($apiUrl, 'predamas');
+    }
+
+    public static function esOrganizacionCrediprendas(): bool
+    {
+        $orgSlug = strtolower(trim((string) (env('ORGANIZATION_SLUG') ?: env('EMPRESA_NOMBRE') ?: env('APP_NAME') ?: '')));
+        $appUrl = strtolower((string) (env('APP_URL') ?: ''));
+        $apiUrl = strtolower((string) (env('API_URL') ?: env('APP_URL') ?: ''));
+
+        return str_contains($orgSlug, 'crediprenda')
+            || str_contains($appUrl, 'crediprenda')
+            || str_contains($apiUrl, 'crediprenda');
     }
 
     public static function esPlanCatalogoPrendamas($planIdOObjeto = null): bool
