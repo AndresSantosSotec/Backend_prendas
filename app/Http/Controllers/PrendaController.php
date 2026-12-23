@@ -1031,8 +1031,9 @@ class PrendaController extends Controller
                 ], 400);
             }
 
-            // Validar precio de venta
-            if (!$prenda->precio_venta || $prenda->precio_venta <= 0) {
+            // Validar precio de venta (soporta precio_venta y valor_venta migrado)
+            $precioVentaEfectivo = (float) ($prenda->precio_venta ?: $prenda->valor_venta ?: 0);
+            if ($precioVentaEfectivo <= 0) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Prenda no tiene precio de venta configurado'
@@ -1045,7 +1046,7 @@ class PrendaController extends Controller
                 'data' => [
                     'prenda_id' => $prenda->id,
                     'codigo' => $prenda->codigo_prenda,
-                    'precio_venta' => $prenda->precio_venta,
+                    'precio_venta' => $precioVentaEfectivo,
                     'precio_minimo' => $prenda->precio_minimo ?? 0,
                     'descuento_max_pct' => $prenda->descuento_max_pct ?? 20,
                     'estado' => $prenda->estado

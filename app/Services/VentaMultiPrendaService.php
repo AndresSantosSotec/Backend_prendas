@@ -34,7 +34,7 @@ class VentaMultiPrendaService
      * @param array $prendasIds [10, 11, 12]
      * @return array ['prendas' => Collection, 'errores' => []]
      */
-    public function validarYBloquearPrendas(array $prendasIds): array
+    public function validarYBloquearPrendas(array $prendasIds, array $itemsPorPrenda = []): array
     {
         $errores = [];
 
@@ -57,9 +57,12 @@ class VentaMultiPrendaService
                 $errores[] = "Prenda {$prenda->codigo_prenda} no está disponible (estado: {$prenda->estado})";
             }
 
-            // Validar que tenga precio de venta
-            if (!$prenda->precio_venta || $prenda->precio_venta <= 0) {
+            // Validar que tenga precio de venta (soporta precio_venta, valor_venta migrado o precio_unitario del carrito)
+            $precioEfectivo = (float) ($prenda->precio_venta ?: $prenda->valor_venta ?: ($itemsPorPrenda[$id]['precio_unitario'] ?? 0));
+            if ($precioEfectivo <= 0) {
                 $errores[] = "Prenda {$prenda->codigo_prenda} no tiene precio de venta configurado";
+            } elseif (!$prenda->precio_venta || (float) $prenda->precio_venta <= 0) {
+                $prenda->precio_venta = $precioEfectivo;
             }
 
             // Verificar que no esté ya vendida en otra transacción concurrente
@@ -112,7 +115,8 @@ class VentaMultiPrendaService
 
             // 1. Validar y bloquear prendas
             $prendasIds = collect($data['items'])->pluck('prenda_id')->toArray();
-            $validacion = $this->validarYBloquearPrendas($prendasIds);
+            $itemsPorPrenda = collect($data['items'])->keyBy('prenda_id')->toArray();
+            $validacion = $this->validarYBloquearPrendas($prendasIds, $itemsPorPrenda);
 
             if (!empty($validacion['errores'])) {
                 throw new \Exception("Errores de validación:\n" . implode("\n", $validacion['errores']));
@@ -139,7 +143,7 @@ class VentaMultiPrendaService
             // 3. Validar descuentos por prenda
             foreach ($data['items'] as $item) {
                 $prenda = $prendas->firstWhere('id', $item['prenda_id']);
-                $this->validarDescuento($prenda, (float)($item['descuento'] ?? 0), (float)($item['precio_unitario'] ?? $prenda->precio_venta));
+                $this->validarDescuento($prenda, (float)($item['descuento'] ?? 0), (float)($item['precio_unitario'] ?? $prenda->precio_venta ?? $prenda->valor_venta ?? 0));
             }
 
             // 3.1. Obtener información del cliente
@@ -390,7 +394,7 @@ class VentaMultiPrendaService
             $prenda = $prendas->firstWhere('id', $item['prenda_id']);
 
             // Recalcular en servidor
-            $precioBase = (float) $prenda->precio_venta;
+            $precioBase = (float) ($prenda->precio_venta ?: $prenda->valor_venta ?: 0);
             $descuento = (float) ($item['descuento'] ?? 0);
 
             $subtotal += $precioBase;
@@ -444,7 +448,7 @@ class VentaMultiPrendaService
         foreach ($items as $item) {
             $prenda = $prendas->firstWhere('id', $item['prenda_id']);
 
-            $precioBase = (float) $prenda->precio_venta;
+            $precioBase = (float) ($prenda->precio_venta ?: $prenda->valor_venta ?: 0);
             $descuento = (float) ($item['descuento'] ?? 0);
             $subtotal = $precioBase - $descuento;
 

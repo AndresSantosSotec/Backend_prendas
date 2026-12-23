@@ -1482,6 +1482,7 @@ class MigracionService
                         'valor_tasacion' => $valorTas,
                         'valor_prestamo' => $montoCosto,
                         'valor_venta' => $precioVenta > 0 ? $precioVenta : ($valorTas > 0 ? $valorTas : null),
+                        'precio_venta' => $precioVenta > 0 ? $precioVenta : ($valorTas > 0 ? $valorTas : null),
                         'estado' => 'en_venta',
                         'fecha_ingreso' => !empty($data['fecha_compra']) ? trim((string) $data['fecha_compra']) : now()->toDateString(),
                         'observaciones' => trim('Migración #1 compra=' . $compra->codigo_compra . (!empty($data['cliente_nombre']) ? ' | cliente=' . $data['cliente_nombre'] : '')),
@@ -1540,6 +1541,7 @@ class MigracionService
                         'estado' => 'en_venta',
                         'valor_prestamo' => $costo > 0 ? $costo : $prendaApt->valor_prestamo,
                         'valor_venta' => $precioVenta > 0 ? $precioVenta : $prendaApt->valor_venta,
+                        'precio_venta' => $precioVenta > 0 ? $precioVenta : ($prendaApt->precio_venta ?: $prendaApt->valor_venta),
                         'valor_tasacion' => $precioVenta > 0 ? $precioVenta : $prendaApt->valor_tasacion,
                     ]);
                 } else {

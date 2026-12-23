@@ -124,24 +124,37 @@ class PagoService
                 }
             }
 
-            // Interés diario solo si aplica. Con tasa por período directa (PrendaMás quincenal)
-            // o créditos semanal/quincenal: respetar el interés del plan (ej. Q68.76),
-            // NO recalcular por días (eso daba Q50.42 y rompía el ticket).
-            $interesDiarioHabilitado = $this->debeUsarInteresDiarioProrrateado($credito);
-            $diasMinimos = (int) ConfiguracionSistema::obtener('credito_interes_diario_dias_minimos', 1);
-            $diasEfectivos = (int) max($diasMinimos, $diasTranscurridos);
+            // Regla de interés escalonado semanal (Crediprendas / config credito_interes_escalonado_semanal):
+            // Días 1-7 = 1 semana, 8-14 = 2 semanas, 15-21 = 3 semanas, 22-28+ = 4 semanas completas (+ mora si venció).
+            $interesDiarioHabilitado = false;
+            $diasEfectivos = $diasTranscurridos;
 
-            if ($interesDiarioHabilitado) {
-                $tasaDiaria = (($credito->tasa_interes / 100) / 30);
-                $interesDiarioDevengado = round($capitalPendiente * $tasaDiaria * $diasEfectivos, 2);
-                $interesTotal = $interesDiarioDevengado;
-                $interesPorPeriodo = $interesDiarioDevengado;
-                $cuotaInteres = $interesDiarioDevengado;
+            if ($this->debeUsarInteresEscalonadoSemanal($credito)) {
+                $calculoSemanal = $this->calcularInteresEscalonadoSemanal($credito, $capitalPendiente, $diasTranscurridos);
+                $interesTotal = $calculoSemanal['interes'];
+                $interesPorPeriodo = $calculoSemanal['interes'];
+                $cuotaInteres = $calculoSemanal['interes'];
+                $periodosCobrar = $calculoSemanal['semanas'];
             } else {
-                // Mantener interés del plan / período pactado
-                $interesTotal = round($interesTotal > 0 ? $interesTotal : $cuotaInteres, 2);
-                $interesPorPeriodo = round($interesPorPeriodo, 2);
-                $cuotaInteres = round($cuotaInteres, 2);
+                // Interés diario solo si aplica. Con tasa por período directa (PrendaMás quincenal)
+                // o créditos semanal/quincenal: respetar el interés del plan (ej. Q68.76),
+                // NO recalcular por días (eso daba Q50.42 y rompía el ticket).
+                $interesDiarioHabilitado = $this->debeUsarInteresDiarioProrrateado($credito);
+                $diasMinimos = (int) ConfiguracionSistema::obtener('credito_interes_diario_dias_minimos', 1);
+                $diasEfectivos = (int) max($diasMinimos, $diasTranscurridos);
+
+                if ($interesDiarioHabilitado) {
+                    $tasaDiaria = (($credito->tasa_interes / 100) / 30);
+                    $interesDiarioDevengado = round($capitalPendiente * $tasaDiaria * $diasEfectivos, 2);
+                    $interesTotal = $interesDiarioDevengado;
+                    $interesPorPeriodo = $interesDiarioDevengado;
+                    $cuotaInteres = $interesDiarioDevengado;
+                } else {
+                    // Mantener interés del plan / período pactado
+                    $interesTotal = round($interesTotal > 0 ? $interesTotal : $cuotaInteres, 2);
+                    $interesPorPeriodo = round($interesPorPeriodo, 2);
+                    $cuotaInteres = round($cuotaInteres, 2);
+                }
             }
 
             // === DESCUENTO EN INTERESES (MANUAL EN PAGO O PROMOCIONAL / PACTADO) ===
@@ -294,7 +307,11 @@ class PagoService
         $diasEfectivos = (int) max($diasMinimos, $diasTranscurridos);
         $interesDevengado = 0.0;
 
-        if ($interesDiarioHabilitado) {
+        if ($this->debeUsarInteresEscalonadoSemanal($credito)) {
+            $calculoSemanal = $this->calcularInteresEscalonadoSemanal($credito, (float) $credito->capital_pendiente, $diasTranscurridos);
+            $interesDevengado = $calculoSemanal['interes'];
+            $periodosCobrar = $calculoSemanal['semanas'];
+        } elseif ($interesDiarioHabilitado) {
             $tasaDiaria = (($credito->tasa_interes / 100) / 30);
             $interesDevengado = round((float) $credito->capital_pendiente * $tasaDiaria * $diasEfectivos, 2);
         } else {
@@ -326,9 +343,13 @@ class PagoService
         $diferenciaTotal = round($totalParaLiquidar - $totalRecalculado, 2);
 
         // Interés por un periodo (para cálculo de adelantos y renovación)
-        // Usar tasa convertida al período correcto (mensual, semanal, etc., respetando Prendamás)
-        $tasaPorPeriodo = $this->calcularTasaPorPeriodo($credito->tasa_interes, $credito->tipo_interes, $credito->plan_interes_id, $credito);
-        $interesPorPeriodo = $credito->capital_pendiente * $tasaPorPeriodo;
+        if ($this->debeUsarInteresEscalonadoSemanal($credito)) {
+            $interesPorPeriodo = $interesDevengado;
+        } else {
+            // Usar tasa convertida al período correcto (mensual, semanal, etc., respetando Prendamás)
+            $tasaPorPeriodo = $this->calcularTasaPorPeriodo($credito->tasa_interes, $credito->tipo_interes, $credito->plan_interes_id, $credito);
+            $interesPorPeriodo = $credito->capital_pendiente * $tasaPorPeriodo;
+        }
 
         // Renovación = pagar interés de nuevos períodos + mora + otros acumulados
         $minimoRenovacion = $moraTotal + $interesPorPeriodo + $otrosTotal;
@@ -475,6 +496,50 @@ class PagoService
             'diario' => $dias,
             default => max(1, ceil($dias / 30)), // mensual por defecto
         };
+    }
+
+    /**
+     * Regla de interés escalonado semanal (exclusiva para Crediprendas o tenants que activen
+     * 'credito_interes_escalonado_semanal' en configuraciones_sistema):
+     * - Días 1-7: 1 semana, 8-14: 2 semanas, 15-21: 3 semanas, 22-28+: 4 semanas completas.
+     */
+    private function debeUsarInteresEscalonadoSemanal(?CreditoPrendario $credito = null): bool
+    {
+        try {
+            $configVal = ConfiguracionSistema::obtener('credito_interes_escalonado_semanal', null);
+            if ($configVal !== null) {
+                return filter_var($configVal, FILTER_VALIDATE_BOOLEAN);
+            }
+        } catch (\Throwable) {}
+
+        return \App\Http\Controllers\CreditoPrendarioController::esOrganizacionCrediprendas();
+    }
+
+    /**
+     * Calcula el interés escalonado por semana (1..4 semanas en bloques de 7 días).
+     * Soporta tanto créditos con tasa semanal directa (ej. 2.80%) como migrados con tasa de 28 días/mensual (ej. 11.20% / 4 = 2.80%).
+     */
+    private function calcularInteresEscalonadoSemanal(CreditoPrendario $credito, float $capitalPendiente, int $diasTranscurridos): array
+    {
+        $semanas = (int) min(4, max(1, ceil(max(1, $diasTranscurridos) / 7)));
+        $tasa = (float) ($credito->tasa_interes ?? 0);
+        $tipo = strtolower((string) ($credito->tipo_interes ?? 'mensual'));
+
+        // Si el crédito se guardó como semanal (ej. 2.80%, 3.92%, 3.36%), esa ya es la tasa de 1 semana.
+        // Si se guardó como mensual o cada_28_dias (ej. 11.20%, 15.68%, 13.44%), se divide entre 4 semanas.
+        $tasaSemanalDecimal = match ($tipo) {
+            'semanal' => $tasa / 100,
+            'quincenal', 'catorcenal' => ($tasa / 100) / 2,
+            default => ($tasa / 100) / 4,
+        };
+
+        $interes = round(max(0, $capitalPendiente) * $tasaSemanalDecimal * $semanas, 2);
+
+        return [
+            'semanas' => $semanas,
+            'tasa_semanal_decimal' => $tasaSemanalDecimal,
+            'interes' => $interes,
+        ];
     }
 
     /**
@@ -926,7 +991,13 @@ class PagoService
 
         $fechaPagoHoy = now()->startOfDay();
         $fechaUltima = Carbon::parse($ultimaCuotaExistente->fecha_vencimiento)->startOfDay();
-        $fechaBaseNuevasCuotas = $fechaUltima->lt($fechaPagoHoy) ? $fechaPagoHoy->copy() : $fechaUltima;
+        if ($this->debeUsarInteresEscalonadoSemanal($credito)) {
+            // En Crediprendas: al refrendar en cualquier semana (1..4) o vencido, el nuevo plazo siempre corre +28 días desde la fecha de pago
+            $diasPorPeriodo = 28;
+            $fechaBaseNuevasCuotas = $fechaPagoHoy->copy();
+        } else {
+            $fechaBaseNuevasCuotas = $fechaUltima->lt($fechaPagoHoy) ? $fechaPagoHoy->copy() : $fechaUltima;
+        }
         $fechaVencimientoNueva = $fechaBaseNuevasCuotas->copy()->addDays($diasPorPeriodo * $periodosRenovar);
         $fechaVenceFormateada = $fechaVencimientoNueva->format('d/m/Y');
 
