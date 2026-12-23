@@ -1722,8 +1722,19 @@ class PagoService
         // 6. Distribuir el pago entre las cuotas (prelación por cuota)
         $this->distribuirAbonoPrelacion($cuotasPendientes, $pagoMora, $pagoInteres, $pagoOtros, $pagoCapital, $credito);
 
-        // 6.5 IMPORTANTE: Si se pagó capital, recalcular cuotas futuras con el nuevo saldo
-        if ($pagoCapital > 0.10) {
+        // 6.5 IMPORTANTE: Si se pagó capital, recalcular cuotas futuras o liquidar si llegó a 0
+        if ((float) $credito->capital_pendiente <= 0.01 && (float) $pagoCapital > 0) {
+            $credito->capital_pendiente = 0;
+            $credito->estado = 'pagado';
+            $credito->dias_mora = 0;
+            $credito->fecha_cancelacion = now();
+            $credito->save();
+            $credito->prendas()->where('estado', 'en_custodia')->update([
+                'estado' => 'recuperada',
+                'fecha_recuperacion' => now()->toDateString(),
+            ]);
+            $this->liquidarPlanPagos($credito);
+        } elseif ($pagoCapital > 0.10) {
             $this->recalcularCuotasFuturas($credito);
         }
 
@@ -1852,7 +1863,18 @@ class PagoService
 
         $this->distribuirAbonoPrelacion($cuotasPendientes, $pagoMora, $pagoInteres, $pagoOtros, $pagoCapital, $credito);
 
-        if ($extenderPlazo) {
+        if ((float) $credito->capital_pendiente <= 0.01 && (float) $pagoCapital > 0) {
+            $credito->capital_pendiente = 0;
+            $credito->estado = 'pagado';
+            $credito->dias_mora = 0;
+            $credito->fecha_cancelacion = now();
+            $credito->save();
+            $credito->prendas()->where('estado', 'en_custodia')->update([
+                'estado' => 'recuperada',
+                'fecha_recuperacion' => now()->toDateString(),
+            ]);
+            $this->liquidarPlanPagos($credito);
+        } elseif ($extenderPlazo) {
             $this->extenderPlazoPeriodos($credito, 1, 'Pago libre (interés/mora) — extensión 1 período');
         } elseif ($pagoCapital > 0.10) {
             // Solo en LIBRE: capital abonado → recalcular interés de cuotas abiertas sobre saldo nuevo

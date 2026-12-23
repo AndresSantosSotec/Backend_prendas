@@ -300,4 +300,230 @@ class ReporteCreditosController extends Controller
             \Maatwebsite\Excel\Excel::XLSX
         );
     }
+
+    // =========================================================================
+    // REPORTE DE PAGOS REALIZADOS DE EMPEÑOS / CRÉDITOS POR DÍA O RANGO
+    // =========================================================================
+
+    private function buildPagosData(Request $request): array
+    {
+        $fechaInicio = $request->input('fecha_inicio') ?? $request->input('fecha_desde') ?? now()->toDateString();
+        $fechaFin = $request->input('fecha_fin') ?? $request->input('fecha_hasta') ?? $fechaInicio;
+        $sucursalId = $request->input('sucursal_id');
+        $tipoMovimiento = $request->input('tipo_movimiento');
+        $formaPago = $request->input('forma_pago');
+
+        $query = \App\Models\CreditoMovimiento::with(['creditoPrendario.cliente', 'usuario', 'sucursal'])
+            ->where('estado', 'activo')
+            ->whereNotIn('tipo_movimiento', ['desembolso', 'reversion', 'cargo_mora', 'cargo_administracion'])
+            ->whereDate('fecha_movimiento', '>=', $fechaInicio)
+            ->whereDate('fecha_movimiento', '<=', $fechaFin);
+
+        if ($sucursalId && $sucursalId !== 'todas') {
+            $query->where('sucursal_id', (int) $sucursalId);
+        }
+
+        if ($tipoMovimiento && $tipoMovimiento !== 'todos') {
+            $query->where('tipo_movimiento', $tipoMovimiento);
+        }
+
+        if ($formaPago && $formaPago !== 'todas') {
+            $query->where('forma_pago', $formaPago);
+        }
+
+        $movimientos = $query->orderBy('fecha_movimiento', 'desc')
+            ->orderBy('id', 'desc')
+            ->get();
+
+        $tipoLabels = [
+            'pago_total' => 'Liquidación',
+            'renovacion' => 'Renovación / Refrendo',
+            'pago_parcial' => 'Abono / Libre',
+            'pago' => 'Pago Cuota',
+            'pago_adelantado' => 'Adelanto',
+            'pago_interes' => 'Pago Interés',
+            'condonacion' => 'Condonación',
+            'ajuste' => 'Ajuste',
+        ];
+
+        $items = $movimientos->map(function ($m) use ($tipoLabels) {
+            $credito = $m->creditoPrendario;
+            $cliente = $credito?->cliente;
+            $clienteNombre = $cliente
+                ? trim(($cliente->nombres ?? '') . ' ' . ($cliente->apellidos ?? ''))
+                : '—';
+
+            return [
+                'id' => $m->id,
+                'fecha_movimiento' => $m->fecha_movimiento ? \Carbon\Carbon::parse($m->fecha_movimiento)->format('Y-m-d') : '',
+                'fecha_registro' => $m->fecha_registro ? \Carbon\Carbon::parse($m->fecha_registro)->format('d/m/Y H:i') : '',
+                'numero_movimiento' => $m->numero_movimiento,
+                'numero_credito' => $credito?->numero_credito ?? '—',
+                'cliente' => $clienteNombre,
+                'cliente_codigo' => $cliente?->codigo_cliente ?? '',
+                'tipo_movimiento' => $m->tipo_movimiento,
+                'tipo_label' => $tipoLabels[$m->tipo_movimiento] ?? ucfirst((string) $m->tipo_movimiento),
+                'forma_pago' => $m->forma_pago ?? 'efectivo',
+                'capital' => round((float) $m->capital, 2),
+                'interes' => round((float) $m->interes, 2),
+                'mora' => round((float) $m->mora, 2),
+                'otros_cargos' => round((float) $m->otros_cargos, 2),
+                'monto_total' => round((float) $m->monto_total, 2),
+                'cajero' => $m->usuario?->name ?? 'Sistema',
+                'sucursal' => $m->sucursal?->nombre ?? '—',
+                'observaciones' => $m->observaciones ?? '',
+            ];
+        })->values()->all();
+
+        $estadisticas = [
+            'total_pagos' => count($items),
+            'total_recaudado' => round(array_sum(array_column($items, 'monto_total')), 2),
+            'total_capital' => round(array_sum(array_column($items, 'capital')), 2),
+            'total_interes' => round(array_sum(array_column($items, 'interes')), 2),
+            'total_mora' => round(array_sum(array_column($items, 'mora')), 2),
+            'total_otros' => round(array_sum(array_column($items, 'otros_cargos')), 2),
+            'por_tipo' => collect($items)->groupBy('tipo_label')->map(fn ($g) => [
+                'cantidad' => $g->count(),
+                'total' => round($g->sum('monto_total'), 2),
+            ])->all(),
+            'por_forma_pago' => collect($items)->groupBy('forma_pago')->map(fn ($g) => [
+                'cantidad' => $g->count(),
+                'total' => round($g->sum('monto_total'), 2),
+            ])->all(),
+        ];
+
+        return [
+            'items' => $items,
+            'estadisticas' => $estadisticas,
+            'fecha_inicio' => $fechaInicio,
+            'fecha_fin' => $fechaFin,
+        ];
+    }
+
+    public function vistaPreviaPagos(Request $request)
+    {
+        $data = $this->buildPagosData($request);
+
+        return response()->json([
+            'success' => true,
+            'data' => $data['items'],
+            'estadisticas' => $data['estadisticas'],
+            'periodo' => [
+                'fecha_inicio' => $data['fecha_inicio'],
+                'fecha_fin' => $data['fecha_fin'],
+            ],
+        ]);
+    }
+
+    public function generarPDFPagos(Request $request)
+    {
+        $data = $this->buildPagosData($request);
+        $items = $data['items'];
+        $est = $data['estadisticas'];
+        $empresa = env('EMPRESA_NOMBRE', 'Sistema de Gestión de Empeños');
+        $usuario = Auth::user()?->name ?? 'Sistema';
+        $generado = now()->format('d/m/Y H:i');
+
+        $rowsHtml = '';
+        foreach ($items as $idx => $it) {
+            $rowsHtml .= '<tr>'
+                . '<td style="text-align:center;">' . ($idx + 1) . '</td>'
+                . '<td>' . e($it['fecha_registro'] ?: $it['fecha_movimiento']) . '</td>'
+                . '<td>' . e($it['numero_credito']) . '</td>'
+                . '<td>' . e($it['cliente']) . '</td>'
+                . '<td>' . e($it['tipo_label']) . '</td>'
+                . '<td>' . e(ucfirst($it['forma_pago'])) . '</td>'
+                . '<td style="text-align:right;">Q ' . number_format($it['capital'], 2) . '</td>'
+                . '<td style="text-align:right;">Q ' . number_format($it['interes'], 2) . '</td>'
+                . '<td style="text-align:right;">Q ' . number_format($it['mora'], 2) . '</td>'
+                . '<td style="text-align:right;font-weight:bold;">Q ' . number_format($it['monto_total'], 2) . '</td>'
+                . '<td>' . e($it['cajero']) . '</td>'
+                . '</tr>';
+        }
+        if ($rowsHtml === '') {
+            $rowsHtml = '<tr><td colspan="11" style="text-align:center;padding:16px;color:#666;">No se registraron pagos en el período seleccionado.</td></tr>';
+        }
+
+        $html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+            . 'body{font-family:DejaVu Sans,sans-serif;font-size:9px;color:#111;}'
+            . 'h2{margin:0 0 4px 0;font-size:14px;} .meta{color:#555;margin-bottom:10px;font-size:9px;}'
+            . '.kpis{width:100%;border-collapse:collapse;margin-bottom:12px;}'
+            . '.kpis td{border:1px solid #ddd;padding:6px 8px;background:#f8fafc;}'
+            . 'table.data{width:100%;border-collapse:collapse;}'
+            . 'table.data th{background:#1e293b;color:#fff;padding:5px;text-align:left;font-size:8.5px;}'
+            . 'table.data td{border-bottom:1px solid #e2e8f0;padding:4px 5px;}'
+            . 'tfoot td{background:#f1f5f9;font-weight:bold;border-top:2px solid #334155;}'
+            . '</style></head><body>'
+            . '<h2>' . e($empresa) . ' — Reporte de Pagos de Empeños</h2>'
+            . '<div class="meta">Período: ' . e($data['fecha_inicio']) . ' al ' . e($data['fecha_fin']) . ' | Generado por: ' . e($usuario) . ' | ' . e($generado) . '</div>'
+            . '<table class="kpis"><tr>'
+            . '<td><strong>Total Pagos:</strong> ' . $est['total_pagos'] . '</td>'
+            . '<td><strong>Capital:</strong> Q ' . number_format($est['total_capital'], 2) . '</td>'
+            . '<td><strong>Interés:</strong> Q ' . number_format($est['total_interes'], 2) . '</td>'
+            . '<td><strong>Mora:</strong> Q ' . number_format($est['total_mora'], 2) . '</td>'
+            . '<td><strong>Total Recaudado:</strong> Q ' . number_format($est['total_recaudado'], 2) . '</td>'
+            . '</tr></table>'
+            . '<table class="data"><thead><tr>'
+            . '<th>#</th><th>Fecha / Hora</th><th>No. Crédito</th><th>Cliente</th><th>Tipo</th><th>Forma Pago</th>'
+            . '<th style="text-align:right;">Capital</th><th style="text-align:right;">Interés</th><th style="text-align:right;">Mora</th><th style="text-align:right;">Total</th><th>Cajero</th>'
+            . '</tr></thead><tbody>' . $rowsHtml . '</tbody><tfoot><tr>'
+            . '<td colspan="6" style="text-align:right;">TOTALES (' . $est['total_pagos'] . ' pagos):</td>'
+            . '<td style="text-align:right;">Q ' . number_format($est['total_capital'], 2) . '</td>'
+            . '<td style="text-align:right;">Q ' . number_format($est['total_interes'], 2) . '</td>'
+            . '<td style="text-align:right;">Q ' . number_format($est['total_mora'], 2) . '</td>'
+            . '<td style="text-align:right;">Q ' . number_format($est['total_recaudado'], 2) . '</td>'
+            . '<td></td></tr></tfoot></table></body></html>';
+
+        $pdf = Pdf::loadHTML($html)->setPaper('A4', 'landscape');
+        return $pdf->download('reporte-pagos-empenos-' . $data['fecha_inicio'] . '-al-' . $data['fecha_fin'] . '.pdf');
+    }
+
+    public function generarExcelPagos(Request $request)
+    {
+        $data = $this->buildPagosData($request);
+        $items = $data['items'];
+        $est = $data['estadisticas'];
+        $fileName = 'Reporte_Pagos_Empenos_' . $data['fecha_inicio'] . '_al_' . $data['fecha_fin'] . '.csv';
+
+        return response()->streamDownload(function () use ($items, $est) {
+            $out = fopen('php://output', 'w');
+            // BOM UTF-8 para que Excel abra acentos y Q correctamente
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, [
+                'Fecha / Hora', 'No. Movimiento', 'No. Crédito', 'Cliente', 'Tipo Pago',
+                'Forma Pago', 'Capital', 'Interés', 'Mora', 'Otros Cargos', 'Total Pagado',
+                'Cajero', 'Sucursal', 'Observaciones'
+            ]);
+            foreach ($items as $it) {
+                fputcsv($out, [
+                    $it['fecha_registro'] ?: $it['fecha_movimiento'],
+                    $it['numero_movimiento'],
+                    $it['numero_credito'],
+                    $it['cliente'],
+                    $it['tipo_label'],
+                    $it['forma_pago'],
+                    number_format($it['capital'], 2, '.', ''),
+                    number_format($it['interes'], 2, '.', ''),
+                    number_format($it['mora'], 2, '.', ''),
+                    number_format($it['otros_cargos'], 2, '.', ''),
+                    number_format($it['monto_total'], 2, '.', ''),
+                    $it['cajero'],
+                    $it['sucursal'],
+                    $it['observaciones'],
+                ]);
+            }
+            fputcsv($out, [
+                'TOTALES', '', '', $est['total_pagos'] . ' pagos', '', '',
+                number_format($est['total_capital'], 2, '.', ''),
+                number_format($est['total_interes'], 2, '.', ''),
+                number_format($est['total_mora'], 2, '.', ''),
+                number_format($est['total_otros'], 2, '.', ''),
+                number_format($est['total_recaudado'], 2, '.', ''),
+                '', '', ''
+            ]);
+            fclose($out);
+        }, $fileName, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
 }

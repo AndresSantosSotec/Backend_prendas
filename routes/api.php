@@ -413,6 +413,28 @@ Route::prefix('v1')->group(function () {
             Route::get('/reportes/creditos/vigentes/pdf', [ReporteCreditosController::class, 'generarPDF']);
             Route::get('/reportes/creditos/vigentes/excel', [ReporteCreditosController::class, 'generarExcel']);
 
+            // Reportes de Pagos de Empeños / Créditos por Día o Rango
+            Route::get('/reportes/creditos/pagos/vista-previa', [ReporteCreditosController::class, 'vistaPreviaPagos']);
+            Route::get('/reportes/creditos/pagos/pdf', [ReporteCreditosController::class, 'generarPDFPagos']);
+            Route::get('/reportes/creditos/pagos/excel', [ReporteCreditosController::class, 'generarExcelPagos']);
+
+            // Reportes Extendidos de Empeños (100% PHP: Empeños Diarios, Vencidos/Remate, Prendas en Custodia, Resumen Ejecutivo)
+            Route::get('/reportes/empenos/diarios/vista-previa', [\App\Http\Controllers\ReporteEmpenosController::class, 'vistaPreviaEmpenosDiarios']);
+            Route::get('/reportes/empenos/diarios/pdf', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarPDFEmpenosDiarios']);
+            Route::get('/reportes/empenos/diarios/excel', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarExcelEmpenosDiarios']);
+
+            Route::get('/reportes/empenos/vencidos/vista-previa', [\App\Http\Controllers\ReporteEmpenosController::class, 'vistaPreviaVencidos']);
+            Route::get('/reportes/empenos/vencidos/pdf', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarPDFVencidos']);
+            Route::get('/reportes/empenos/vencidos/excel', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarExcelVencidos']);
+
+            Route::get('/reportes/empenos/custodia/vista-previa', [\App\Http\Controllers\ReporteEmpenosController::class, 'vistaPreviaCustodia']);
+            Route::get('/reportes/empenos/custodia/pdf', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarPDFCustodia']);
+            Route::get('/reportes/empenos/custodia/excel', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarExcelCustodia']);
+
+            Route::get('/reportes/empenos/resumen-ejecutivo/vista-previa', [\App\Http\Controllers\ReporteEmpenosController::class, 'vistaPreviaResumenEjecutivo']);
+            Route::get('/reportes/empenos/resumen-ejecutivo/pdf', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarPDFResumenEjecutivo']);
+            Route::get('/reportes/empenos/resumen-ejecutivo/excel', [\App\Http\Controllers\ReporteEmpenosController::class, 'generarExcelResumenEjecutivo']);
+
             // Cotizaciones
             Route::get('/cotizaciones', [\App\Http\Controllers\CotizacionController::class, 'index']);
             Route::post('/cotizaciones', [\App\Http\Controllers\CotizacionController::class, 'store']);
