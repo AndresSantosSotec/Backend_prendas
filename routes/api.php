@@ -478,6 +478,57 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/reportes/empenos/paquete-gerencial/excel', [\App\Http\Controllers\ReporteGerencialController::class, 'generarPaqueteGerencialExcel']);
 
+            // ========== SUITE INTEGRAL MICROSYSTEM PLUS (FASES 2-6: EXCEL .XLSX + PDF) ==========
+            // Grupo 1: Recibos y Recibos Anulados
+            Route::get('/reportes/caja/recibos/vista-previa', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'vistaPreviaRecibos']);
+            Route::get('/reportes/caja/recibos/pdf', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'pdfRecibos']);
+            Route::get('/reportes/caja/recibos/excel', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'excelRecibos']);
+            Route::get('/reportes/caja/recibos-anulados/vista-previa', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'vistaPreviaRecibosAnulados']);
+            Route::get('/reportes/caja/recibos-anulados/pdf', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'pdfRecibosAnulados']);
+            Route::get('/reportes/caja/recibos-anulados/excel', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'excelRecibosAnulados']);
+
+            // Grupo 2 y 3: Cartera LTV + Semáforo, Arqueo Físico Bóveda, Valuadores, Custodia/Almacenaje
+            Route::get('/reportes/cartera/garantia-ltv/vista-previa', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'vistaPreviaCarteraLtv']);
+            Route::get('/reportes/cartera/garantia-ltv/pdf', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'pdfCarteraLtv']);
+            Route::get('/reportes/cartera/garantia-ltv/excel', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'excelCarteraLtv']);
+
+            Route::get('/reportes/prendas/arqueo-boveda/vista-previa', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'vistaPreviaArqueoBoveda']);
+            Route::get('/reportes/prendas/arqueo-boveda/pdf', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'pdfArqueoBoveda']);
+            Route::get('/reportes/prendas/arqueo-boveda/excel', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'excelArqueoBoveda']);
+
+            Route::get('/reportes/prendas/valuadores/vista-previa', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'vistaPreviaValuadores']);
+            Route::get('/reportes/prendas/valuadores/pdf', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'pdfValuadores']);
+            Route::get('/reportes/prendas/valuadores/excel', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'excelValuadores']);
+
+            Route::get('/reportes/prendas/custodia-almacenaje/vista-previa', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'vistaPreviaCustodiaAlmacenaje']);
+            Route::get('/reportes/prendas/custodia-almacenaje/pdf', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'pdfCustodiaAlmacenaje']);
+            Route::get('/reportes/prendas/custodia-almacenaje/excel', [\App\Http\Controllers\ReporteCarteraPrendariaController::class, 'excelCustodiaAlmacenaje']);
+
+            // Grupo 4: Estructura y Estadísticos de Cartera (json / pdf / excel)
+            Route::get('/reportes/estadisticos/rango-montos/{formato?}', [\App\Http\Controllers\ReporteEstadisticoController::class, 'rangoMontos'])->where('formato', 'json|pdf|excel');
+            Route::get('/reportes/estadisticos/plazo-frecuencia/{formato?}', [\App\Http\Controllers\ReporteEstadisticoController::class, 'plazoFrecuencia'])->where('formato', 'json|pdf|excel');
+            Route::get('/reportes/estadisticos/tipo-operacion/{formato?}', [\App\Http\Controllers\ReporteEstadisticoController::class, 'tipoOperacion'])->where('formato', 'json|pdf|excel');
+            Route::get('/reportes/estadisticos/ubicacion-geografica/{formato?}', [\App\Http\Controllers\ReporteEstadisticoController::class, 'ubicacionGeografica'])->where('formato', 'json|pdf|excel');
+            Route::get('/reportes/estadisticos/edad-sexo/{formato?}', [\App\Http\Controllers\ReporteEstadisticoController::class, 'edadSexo'])->where('formato', 'json|pdf|excel');
+
+            // Grupo 5: Documentos Operativos por Crédito (Estado de Cuenta, Kardex Excel, Actas PDF)
+            Route::get('/reportes/documentos/estado-cuenta/{creditoId}/pdf', [\App\Http\Controllers\ReporteEstadisticoController::class, 'estadoCuentaPdf']);
+            Route::get('/reportes/documentos/estado-cuenta/{creditoId}/excel', [\App\Http\Controllers\ReporteEstadisticoController::class, 'estadoCuentaExcel']);
+            Route::get('/reportes/documentos/acta-liberacion/{creditoId}/pdf', [\App\Http\Controllers\ReporteEstadisticoController::class, 'actaLiberacionPdf']);
+            Route::get('/reportes/documentos/acta-adjudicacion/{creditoId}/pdf', [\App\Http\Controllers\ReporteEstadisticoController::class, 'actaAdjudicacionPdf']);
+
+            // Grupo 6: Contabilidad (.xlsx), Flujo Efectivo, Libro Bancos, Caja Chica, SAT/FEL, PLA/IVE, Buró
+            Route::get('/reportes/contabilidad/flujo-efectivo/{formato?}', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'flujoEfectivo'])->where('formato', 'json|pdf|excel');
+            Route::get('/reportes/contabilidad/libro-bancos/{formato?}', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'libroBancos'])->where('formato', 'json|pdf|excel');
+            Route::get('/reportes/contabilidad/caja-chica/{formato?}', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'cajaChica'])->where('formato', 'json|pdf|excel');
+            Route::get('/reportes/contabilidad/balance-comprobacion/excel', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'balanceComprobacionExcel']);
+            Route::get('/reportes/contabilidad/estado-resultados/excel', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'estadoResultadosExcel']);
+            Route::get('/reportes/contabilidad/balance-general/excel', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'balanceGeneralExcel']);
+            Route::get('/reportes/fiscal/libro-ventas/{formato?}', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'libroVentasFel'])->where('formato', 'json|pdf|excel');
+            Route::get('/reportes/fiscal/libro-compras/{formato?}', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'libroComprasFel'])->where('formato', 'json|pdf|excel');
+            Route::get('/reportes/cumplimiento/monitoreo-transaccional/{formato?}', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'monitoreoTransaccional'])->where('formato', 'json|pdf|excel');
+            Route::get('/reportes/cumplimiento/buro-credito/excel', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'buroCreditoExcel']);
+
             // Cotizaciones
             Route::get('/cotizaciones', [\App\Http\Controllers\CotizacionController::class, 'index']);
             Route::post('/cotizaciones', [\App\Http\Controllers\CotizacionController::class, 'store']);
@@ -631,6 +682,79 @@ Route::prefix('v1')->group(function () {
             // Balance General
             Route::get('/balance-general', [ContabilidadController::class, 'balanceGeneral']);
             Route::get('/balance-general/pdf', [ContabilidadController::class, 'balanceGeneralPdf']);
+
+            // ========== CONTABILIDAD AVANZADA (FASE 1: CIERRES, FUENTES, PLANTILLAS, COMPARATIVOS) ==========
+            Route::get('/meses', [\App\Http\Controllers\ContabilidadAvanzadaController::class, 'listarMeses']);
+            Route::post('/meses/cerrar', [\App\Http\Controllers\ContabilidadAvanzadaController::class, 'cerrarMes']);
+            Route::post('/meses/reabrir', [\App\Http\Controllers\ContabilidadAvanzadaController::class, 'reabrirMes']);
+            Route::get('/fuentes-fondos', [\App\Http\Controllers\ContabilidadAvanzadaController::class, 'listarFuentesFondos']);
+            Route::post('/fuentes-fondos', [\App\Http\Controllers\ContabilidadAvanzadaController::class, 'guardarFuenteFondo']);
+            Route::get('/plantillas-poliza', [\App\Http\Controllers\ContabilidadAvanzadaController::class, 'listarPlantillas']);
+            Route::post('/plantillas-poliza', [\App\Http\Controllers\ContabilidadAvanzadaController::class, 'guardarPlantilla']);
+            Route::get('/estado-resultados-comparativo/{formato?}', [\App\Http\Controllers\ContabilidadAvanzadaController::class, 'estadoResultadosComparativo'])->where('formato', 'json|pdf|excel');
+
+            // ========== MÓDULO DE BANCOS COMPLETO (FASE 2: CUENTAS, CHEQUES, COMPENSACIÓN, CONCILIACIÓN) ==========
+            Route::prefix('bancos-operacion')->group(function () {
+                Route::get('/cuentas', [\App\Http\Controllers\BancoOperacionController::class, 'listarCuentas']);
+                Route::post('/cuentas', [\App\Http\Controllers\BancoOperacionController::class, 'guardarCuenta']);
+                Route::get('/movimientos', [\App\Http\Controllers\BancoOperacionController::class, 'listarMovimientos']);
+                Route::post('/movimientos', [\App\Http\Controllers\BancoOperacionController::class, 'registrarMovimiento']);
+                Route::post('/movimientos/{id}/anular', [\App\Http\Controllers\BancoOperacionController::class, 'anularMovimiento']);
+                Route::get('/movimientos/{id}/cheque-pdf', [\App\Http\Controllers\BancoOperacionController::class, 'chequeVoucherPdf']);
+                Route::get('/cheques-recibidos', [\App\Http\Controllers\BancoOperacionController::class, 'listarChequesRecibidos']);
+                Route::post('/cheques-recibidos', [\App\Http\Controllers\BancoOperacionController::class, 'registrarChequeRecibido']);
+                Route::post('/cheques-recibidos/{id}/resolver', [\App\Http\Controllers\BancoOperacionController::class, 'resolverChequeRecibido']);
+                Route::get('/conciliacion/vista-previa', [\App\Http\Controllers\BancoOperacionController::class, 'vistaPreviaConciliacion']);
+                Route::post('/conciliacion', [\App\Http\Controllers\BancoOperacionController::class, 'guardarConciliacion']);
+            });
+
+            // ========== FASE 3: PROVEEDORES, COMPRAS OPERATIVAS, CXP, FEL NCRE Y RETENCIONES ==========
+            Route::prefix('proveedores')->group(function () {
+                Route::get('/', [\App\Http\Controllers\ComprasOperativasController::class, 'listarProveedores']);
+                Route::post('/', [\App\Http\Controllers\ComprasOperativasController::class, 'guardarProveedor']);
+            });
+            Route::prefix('compras-operativas')->group(function () {
+                Route::get('/', [\App\Http\Controllers\ComprasOperativasController::class, 'listarComprasOperativas']);
+                Route::post('/', [\App\Http\Controllers\ComprasOperativasController::class, 'registrarCompraOperativa']);
+                Route::post('/{id}/abonos', [\App\Http\Controllers\ComprasOperativasController::class, 'abonarCxP']);
+                Route::get('/cxp/antiguedad/{formato?}', [\App\Http\Controllers\ComprasOperativasController::class, 'antiguedadCxP'])->where('formato', 'json|pdf|excel');
+            });
+            Route::get('/fel/notas-credito', [\App\Http\Controllers\ComprasOperativasController::class, 'listarNotasCreditoFel']);
+            Route::post('/fel/notas-credito', [\App\Http\Controllers\ComprasOperativasController::class, 'registrarNotaCreditoFel']);
+            Route::get('/fiscal/retenciones', [\App\Http\Controllers\ComprasOperativasController::class, 'listarRetenciones']);
+            Route::post('/fiscal/retenciones', [\App\Http\Controllers\ComprasOperativasController::class, 'registrarRetencion']);
+
+            // ========== FASE 4: ACTIVOS FIJOS PROPIOS + PUENTE DEPRECIABLE ==========
+            Route::prefix('activos-fijos')->group(function () {
+                Route::get('/categorias', [\App\Http\Controllers\ActivoFijoController::class, 'listarCategorias']);
+                Route::get('/bandeja-pendientes', [\App\Http\Controllers\ActivoFijoController::class, 'listarBandejaPendientes']);
+                Route::get('/', [\App\Http\Controllers\ActivoFijoController::class, 'listarActivos']);
+                Route::post('/', [\App\Http\Controllers\ActivoFijoController::class, 'guardarActivo']);
+                Route::post('/{id}/movimientos', [\App\Http\Controllers\ActivoFijoController::class, 'registrarMovimiento']);
+                Route::post('/depreciacion', [\App\Http\Controllers\ActivoFijoController::class, 'ejecutarDepreciacion']);
+                Route::get('/{id}/tarjeta-responsabilidad/pdf', [\App\Http\Controllers\ActivoFijoController::class, 'tarjetaResponsabilidadPdf']);
+            });
+
+            // ========== FASE 5: NÓMINAS / RRHH GUATEMALA ==========
+            Route::prefix('nominas')->group(function () {
+                Route::get('/empleados', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'listarEmpleados']);
+                Route::post('/empleados', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'guardarEmpleado']);
+                Route::post('/planilla/calcular', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'calcularPlanillaMensual']);
+            });
+
+            // ========== FASE 6: NOTIFICACIONES, METAS Y TICKETS INTERNOS ==========
+            Route::get('/notificaciones', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'listarNotificaciones']);
+            Route::post('/notificaciones/{id}/leer', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'marcarNotificacionLeida']);
+            Route::get('/metas-mensuales', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'listarMetas']);
+            Route::post('/metas-mensuales', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'guardarMeta']);
+            Route::get('/tickets-internos', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'listarTickets']);
+            Route::post('/tickets-internos', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'crearTicket']);
+
+            // ========== FASE 7: CUMPLIMIENTO IVE / PLA AMPLIADO (RTS + ESTADO PATRIMONIAL) ==========
+            Route::get('/cumplimiento-ampliado/rts', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'listarRts']);
+            Route::post('/cumplimiento-ampliado/rts', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'registrarRts']);
+            Route::get('/cumplimiento-ampliado/estados-patrimoniales', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'listarEstadosPatrimoniales']);
+            Route::post('/cumplimiento-ampliado/estados-patrimoniales', [\App\Http\Controllers\NominaOperativosCumplimientoController::class, 'guardarEstadoPatrimonial']);
 
             // ========== PARAMETRIZACIÓN DE CUENTAS ==========
             Route::prefix('parametrizacion-cuentas')->group(function () {

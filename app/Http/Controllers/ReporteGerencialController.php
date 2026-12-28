@@ -1311,6 +1311,7 @@ class ReporteGerencialController extends Controller
             . '<table class="data"><thead><tr>' . $ths . '</tr></thead><tbody>' . $tbody . '</tbody>' . $tfoot . '</table>'
             . '</body></html>';
 
-        return Pdf::loadHTML($html)->setPaper('A4', 'landscape')->download($fileName);
+        $pdf = Pdf::loadHTML($html)->setPaper('A4', 'landscape');
+        return request()->boolean('inline') ? $pdf->stream($fileName) : $pdf->download($fileName);
     }
 }

@@ -498,7 +498,8 @@ class ReporteCreditosController extends Controller
             . '<td></td></tr></tfoot></table></body></html>';
 
         $pdf = Pdf::loadHTML($html)->setPaper('A4', 'landscape');
-        return $pdf->download('reporte-pagos-empenos-' . $data['fecha_inicio'] . '-al-' . $data['fecha_fin'] . '.pdf');
+        $fileName = 'reporte-pagos-empenos-' . $data['fecha_inicio'] . '-al-' . $data['fecha_fin'] . '.pdf';
+        return $request->boolean('inline') ? $pdf->stream($fileName) : $pdf->download($fileName);
     }
 
     public function generarExcelPagos(Request $request)
