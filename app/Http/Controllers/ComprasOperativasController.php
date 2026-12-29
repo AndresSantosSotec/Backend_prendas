@@ -2,222 +2,195 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\Contabilidad\PeriodoContableService;
+use App\Http\Requests\Compras\AbonarCxPRequest;
+use App\Http\Requests\Compras\AnularCompraOperativaRequest;
+use App\Http\Requests\Compras\AnularDteFelRequest;
+use App\Http\Requests\Compras\EmitirNotaCreditoFelRequest;
+use App\Http\Requests\Compras\GuardarProveedorRequest;
+use App\Http\Requests\Compras\ImportarXmlCompraRequest;
+use App\Http\Requests\Compras\RegistrarCompraOperativaRequest;
+use App\Http\Requests\Compras\RegistrarRetencionRequest;
+use App\Models\Compras\CompraOperativa;
+use App\Models\Compras\FelNotaCredito;
+use App\Models\Compras\RetencionFiscal;
+use App\Models\TbDoc;
+use App\Models\Venta;
+use App\Services\Compras\ComprasOperativasService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use InvalidArgumentException;
+use RuntimeException;
 
 class ComprasOperativasController extends BaseReporteController
 {
-    public function __construct(private readonly PeriodoContableService $periodoService)
-    {
+    public function __construct(
+        private readonly ComprasOperativasService $comprasService
+    ) {
     }
 
-    // ==================== PROVEEDORES AUTÓNOMOS ====================
+    // ==================== 1. PROVEEDORES AUTÓNOMOS ====================
 
     public function listarProveedores(Request $request): JsonResponse
     {
-        $buscar = trim((string) $request->input('buscar', ''));
-        $items = DB::table('proveedores')
-            ->when($buscar !== '', fn ($q) => $q->where(fn ($w) => $w->where('razon_social', 'like', "%{$buscar}%")->orWhere('nit', 'like', "%{$buscar}%")->orWhere('nombre_comercial', 'like', "%{$buscar}%")))
-            ->orderBy('razon_social')
-            ->get();
+        $buscar = (string) $request->input('buscar', '');
+        $soloActivos = $request->has('activos') ? $request->boolean('activos') : null;
 
-        return response()->json(['success' => true, 'data' => $items]);
+        return response()->json([
+            'success' => true,
+            'data' => $this->comprasService->listarProveedores($buscar, $soloActivos),
+        ]);
     }
 
-    public function guardarProveedor(Request $request): JsonResponse
+    public function guardarProveedor(GuardarProveedorRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'nit' => 'required|string|max:30',
-            'razon_social' => 'required|string|max:180',
-            'nombre_comercial' => 'nullable|string|max:180',
-            'regimen_fiscal' => 'nullable|string|max:80',
-            'telefono' => 'nullable|string|max:40',
-            'direccion' => 'nullable|string|max:255',
-            'email' => 'nullable|email|max:120',
-        ]);
+        $proveedor = $this->comprasService->guardarProveedor($request->validated());
 
-        $id = DB::table('proveedores')->insertGetId([
-            'nit' => strtoupper(trim($data['nit'])),
-            'razon_social' => trim($data['razon_social']),
-            'nombre_comercial' => $data['nombre_comercial'] ?? null,
-            'regimen_fiscal' => $data['regimen_fiscal'] ?? 'General IVA',
-            'telefono' => $data['telefono'] ?? null,
-            'direccion' => $data['direccion'] ?? null,
-            'email' => $data['email'] ?? null,
-            'activo' => true,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-
-        return response()->json(['success' => true, 'id' => $id, 'data' => DB::table('proveedores')->find($id), 'message' => 'Proveedor registrado.'], 201);
+        return response()->json([
+            'success' => true,
+            'id' => $proveedor->id,
+            'data' => $proveedor,
+            'message' => 'Proveedor registrado correctamente.',
+        ], 201);
     }
 
-    // ==================== COMPRAS OPERATIVAS & CXP ====================
+    public function actualizarProveedor(GuardarProveedorRequest $request, int $id): JsonResponse
+    {
+        $proveedor = $this->comprasService->actualizarProveedor($id, $request->validated());
+
+        return response()->json([
+            'success' => true,
+            'data' => $proveedor,
+            'message' => 'Proveedor actualizado correctamente.',
+        ]);
+    }
+
+    public function toggleProveedor(int $id): JsonResponse
+    {
+        $proveedor = $this->comprasService->toggleProveedor($id);
+
+        return response()->json([
+            'success' => true,
+            'data' => $proveedor,
+            'message' => $proveedor->activo ? 'Proveedor activado.' : 'Proveedor desactivado.',
+        ]);
+    }
+
+    // ==================== 2. COMPRAS OPERATIVAS & XML ====================
 
     public function listarComprasOperativas(Request $request): JsonResponse
     {
+        $sucursalId = $this->resolverSucursalPermitida($request);
         $estado = $request->input('estado');
-        $items = DB::table('compras_operativas')
+
+        $items = CompraOperativa::query()
             ->join('proveedores', 'proveedores.id', '=', 'compras_operativas.proveedor_id')
-            ->select('compras_operativas.*', 'proveedores.nit as proveedor_nit', 'proveedores.razon_social as proveedor_nombre')
+            ->leftJoin('ctb_diario', 'ctb_diario.id', '=', 'compras_operativas.diario_id')
+            ->select(
+                'compras_operativas.*',
+                'proveedores.nit as proveedor_nit',
+                'proveedores.razon_social as proveedor_nombre',
+                'ctb_diario.numero_comprobante as poliza_numero'
+            )
+            ->when($sucursalId, fn ($q) => $q->where('compras_operativas.sucursal_id', $sucursalId))
             ->when($estado && $estado !== 'todos', fn ($q) => $q->where('compras_operativas.estado', $estado))
+            ->with('detalles')
             ->orderByDesc('compras_operativas.fecha_factura')
+            ->orderByDesc('compras_operativas.id')
             ->limit(250)
             ->get();
 
         return response()->json(['success' => true, 'data' => $items]);
     }
 
-    public function registrarCompraOperativa(Request $request): JsonResponse
+    public function importarXml(ImportarXmlCompraRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'proveedor_id' => 'required|integer|exists:proveedores,id',
-            'serie' => 'nullable|string|max:30',
-            'numero_factura' => 'required|string|max:60',
-            'fecha_factura' => 'required|date',
-            'fecha_vencimiento' => 'nullable|date',
-            'condicion_pago' => 'required|in:CONTADO,CREDITO',
-            'clasificacion' => 'required|in:BIEN,SERVICIO,MIXTO',
-            'exento' => 'nullable|numeric|min:0',
-            'detalles' => 'required|array|min:1',
-            'detalles.*.descripcion' => 'required|string|max:220',
-            'detalles.*.tipo' => 'required|in:BIEN,SERVICIO',
-            'detalles.*.cantidad' => 'required|numeric|min:0.01',
-            'detalles.*.precio_unitario' => 'required|numeric|min:0.01',
-            'detalles.*.es_depreciable' => 'nullable|boolean',
-            'detalles.*.af_categoria_id' => 'nullable|integer',
-        ]);
+        try {
+            $xmlContent = $request->hasFile('xml_file')
+                ? (string) file_get_contents($request->file('xml_file')->getRealPath())
+                : (string) $request->input('xml_content', '');
 
-        $sucursalId = $this->resolverSucursalPermitida($request) ?? Auth::user()?->sucursal_id;
-        $this->periodoService->asegurarPeriodoAbierto($data['fecha_factura'], $sucursalId);
+            $datos = $this->comprasService->parsearXmlFel($xmlContent);
 
-        $total = 0.0;
-        foreach ($data['detalles'] as $d) {
-            $total += round((float) $d['cantidad'] * (float) $d['precio_unitario'], 2);
-        }
-        $exento = round((float) ($data['exento'] ?? 0), 2);
-        $gravado = max(0.0, round($total - $exento, 2));
-        $base = round($gravado / 1.12, 2);
-        $iva = round($gravado - $base, 2);
-
-        $esCredito = $data['condicion_pago'] === 'CREDITO';
-
-        $id = DB::transaction(function () use ($data, $sucursalId, $total, $exento, $base, $iva, $esCredito) {
-            $cmpId = DB::table('compras_operativas')->insertGetId([
-                'proveedor_id' => $data['proveedor_id'],
-                'sucursal_id' => $sucursalId,
-                'serie' => $data['serie'] ?? null,
-                'numero_factura' => $data['numero_factura'],
-                'fecha_factura' => $data['fecha_factura'],
-                'fecha_vencimiento' => $data['fecha_vencimiento'] ?? ($esCredito ? Carbon::parse($data['fecha_factura'])->addDays(30)->toDateString() : $data['fecha_factura']),
-                'condicion_pago' => $data['condicion_pago'],
-                'clasificacion' => $data['clasificacion'],
-                'base_imponible' => $base,
-                'iva' => $iva,
-                'exento' => $exento,
-                'total' => $total,
-                'saldo_pendiente' => $esCredito ? $total : 0.00,
-                'estado' => $esCredito ? 'PENDIENTE' : 'PAGADA',
-                'usuario_id' => Auth::id(),
-                'created_at' => now(),
-                'updated_at' => now(),
+            return response()->json([
+                'success' => true,
+                'data' => $datos,
+                'message' => 'XML FEL procesado correctamente.',
             ]);
-
-            foreach ($data['detalles'] as $d) {
-                $sub = round((float) $d['cantidad'] * (float) $d['precio_unitario'], 2);
-                $detId = DB::table('compras_operativas_detalles')->insertGetId([
-                    'compra_operativa_id' => $cmpId,
-                    'descripcion' => $d['descripcion'],
-                    'tipo' => $d['tipo'],
-                    'cantidad' => $d['cantidad'],
-                    'precio_unitario' => $d['precio_unitario'],
-                    'subtotal' => $sub,
-                    'es_depreciable' => (bool) ($d['es_depreciable'] ?? false),
-                    'af_categoria_id' => $d['af_categoria_id'] ?? null,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-
-                // Puente automático hacia Bandeja de Activos Fijos Pendientes
-                if (!empty($d['es_depreciable']) && Schema::hasTable('af_bandeja_pendientes')) {
-                    DB::table('af_bandeja_pendientes')->insertOrIgnore([
-                        'origen_modulo' => 'COMPRAS_OPERATIVAS',
-                        'origen_id' => $cmpId,
-                        'origen_linea_id' => $detId,
-                        'fecha_adquisicion' => $data['fecha_factura'],
-                        'descripcion' => $d['descripcion'],
-                        'costo_adquisicion' => round($sub / 1.12, 2),
-                        'af_categoria_id' => $d['af_categoria_id'] ?? null,
-                        'proveedor_id' => $data['proveedor_id'],
-                        'sucursal_id' => $sucursalId,
-                        'estado' => 'PENDIENTE',
-                        'created_at' => now(),
-                        'updated_at' => now(),
-                    ]);
-                }
-            }
-
-            return $cmpId;
-        });
-
-        return response()->json(['success' => true, 'id' => $id, 'message' => 'Factura operativa registrada.'], 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
     }
 
-    public function abonarCxP(Request $request, int $id): JsonResponse
+    public function registrarCompraOperativa(RegistrarCompraOperativaRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'fecha' => 'required|date',
-            'forma_pago' => 'required|string|max:40',
-            'referencia' => 'nullable|string|max:80',
-            'monto' => 'required|numeric|min:0.01',
-        ]);
+        try {
+            $sucursalId = $this->resolverSucursalPermitida($request) ?? Auth::user()?->sucursal_id;
+            $compra = $this->comprasService->registrarCompraOperativa($request->validated(), $sucursalId, Auth::id());
 
-        $cmp = DB::table('compras_operativas')->where('id', $id)->first();
-        if (!$cmp || !in_array($cmp->estado, ['PENDIENTE', 'PARCIAL'], true)) {
-            return response()->json(['success' => false, 'message' => 'La factura no tiene saldo pendiente.'], 422);
+            return response()->json([
+                'success' => true,
+                'id' => $compra->id,
+                'data' => $compra,
+                'message' => 'Factura operativa registrada y contabilizada.',
+            ], 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (RuntimeException $e) {
+            return response()->json($this->formatoErrorPeriodo($e), 422);
         }
+    }
 
-        $this->periodoService->asegurarPeriodoAbierto($data['fecha'], $cmp->sucursal_id);
+    public function anularCompraOperativa(AnularCompraOperativaRequest $request, int $id): JsonResponse
+    {
+        try {
+            $compra = $this->comprasService->anularCompraOperativa($id, $request->validated('motivo'), Auth::id());
 
-        $monto = round((float) $data['monto'], 2);
-        if ($monto > (float) $cmp->saldo_pendiente + 0.01) {
-            return response()->json(['success' => false, 'message' => 'El abono excede el saldo pendiente.'], 422);
+            return response()->json([
+                'success' => true,
+                'data' => $compra,
+                'message' => 'Factura operativa anulada y póliza inversa generada.',
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (RuntimeException $e) {
+            return response()->json($this->formatoErrorPeriodo($e), 422);
         }
+    }
 
-        DB::transaction(function () use ($cmp, $data, $monto) {
-            DB::table('cxp_abonos')->insert([
-                'compra_operativa_id' => $cmp->id,
-                'fecha' => $data['fecha'],
-                'forma_pago' => $data['forma_pago'],
-                'referencia' => $data['referencia'] ?? null,
-                'monto' => $monto,
-                'usuario_id' => Auth::id(),
-                'created_at' => now(),
-                'updated_at' => now(),
+    // ==================== 3. CUENTAS POR PAGAR (CxP) ====================
+
+    public function abonarCxP(AbonarCxPRequest $request, int $id): JsonResponse
+    {
+        try {
+            $abono = $this->comprasService->abonarCxP($id, $request->validated(), Auth::id());
+
+            return response()->json([
+                'success' => true,
+                'id' => $abono->id,
+                'data' => $abono,
+                'message' => 'Abono a Cuenta por Pagar registrado y contabilizado.',
             ]);
-
-            $nuevoSaldo = round(max(0.0, (float) $cmp->saldo_pendiente - $monto), 2);
-            DB::table('compras_operativas')->where('id', $cmp->id)->update([
-                'saldo_pendiente' => $nuevoSaldo,
-                'estado' => $nuevoSaldo <= 0.01 ? 'PAGADA' : 'PARCIAL',
-                'updated_at' => now(),
-            ]);
-        });
-
-        return response()->json(['success' => true, 'message' => 'Abono a Cuenta por Pagar registrado.']);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (RuntimeException $e) {
+            return response()->json($this->formatoErrorPeriodo($e), 422);
+        }
     }
 
     public function antiguedadCxP(Request $request, string $formato = 'json')
     {
+        $sucursalId = $this->resolverSucursalPermitida($request);
         $hoy = Carbon::now()->startOfDay();
+
         $rows = DB::table('compras_operativas')
             ->join('proveedores', 'proveedores.id', '=', 'compras_operativas.proveedor_id')
             ->select('compras_operativas.*', 'proveedores.nit', 'proveedores.razon_social')
+            ->when($sucursalId, fn ($q) => $q->where('compras_operativas.sucursal_id', $sucursalId))
             ->whereIn('compras_operativas.estado', ['PENDIENTE', 'PARCIAL'])
             ->where('compras_operativas.saldo_pendiente', '>', 0)
             ->orderBy('compras_operativas.fecha_vencimiento')
@@ -233,8 +206,9 @@ class ComprasOperativasController extends BaseReporteController
                 default => '+90 días',
             };
             return [
-                'nit' => $r->nit,
-                'proveedor' => $r->razon_social,
+                'id' => $r->id,
+                'nit' => (string) $r->nit,
+                'proveedor' => (string) $r->razon_social,
                 'factura' => trim(($r->serie ? $r->serie . '-' : '') . $r->numero_factura),
                 'fecha_factura' => Carbon::parse($r->fecha_factura)->format('d/m/Y'),
                 'fecha_vencimiento' => $venc->format('d/m/Y'),
@@ -247,85 +221,364 @@ class ComprasOperativasController extends BaseReporteController
 
         $totalPend = round(array_sum(array_column($items, 'saldo_pendiente')), 2);
         if ($formato === 'json') {
-            return response()->json(['success' => true, 'data' => $items, 'estadisticas' => ['facturas' => count($items), 'saldo_total' => $totalPend]]);
+            return response()->json([
+                'success' => true,
+                'data' => $items,
+                'estadisticas' => ['facturas' => count($items), 'saldo_total' => $totalPend],
+            ]);
         }
 
         $headers = ['NIT', 'Proveedor', 'Factura', 'F. Emisión', 'Vencimiento', 'Días', 'Tramo', 'Total', 'Saldo Pendiente'];
         if ($formato === 'pdf') {
-            $pdfRows = array_map(fn ($i) => [$i['nit'], $i['proveedor'], $i['factura'], $i['fecha_factura'], $i['fecha_vencimiento'], $i['dias_atraso'] . 'd', $i['tramo'], 'Q ' . number_format($i['total'], 2), 'Q ' . number_format($i['saldo_pendiente'], 2)], $items);
-            return $this->renderPdfInstitucional($request, 'Antigüedad de Saldos — Cuentas por Pagar (CxP)', 'Corte al ' . now()->format('d/m/Y'), ['Facturas' => count($items), 'Total por Pagar' => 'Q ' . number_format($totalPend, 2)], $headers, $pdfRows, 'antiguedad-cxp-' . now()->format('Y-m-d') . '.pdf', [5, 7, 8], ['TOTALES', count($items) . ' facturas', '', '', '', '', '', '', 'Q ' . number_format($totalPend, 2)]);
+            $pdfRows = array_map(fn ($i) => [
+                $i['nit'],
+                $i['proveedor'],
+                $i['factura'],
+                $i['fecha_factura'],
+                $i['fecha_vencimiento'],
+                $i['dias_atraso'] . 'd',
+                $i['tramo'],
+                'Q ' . number_format($i['total'], 2),
+                'Q ' . number_format($i['saldo_pendiente'], 2),
+            ], $items);
+
+            return $this->renderPdfInstitucional(
+                $request,
+                'Antigüedad de Saldos — Cuentas por Pagar (CxP)',
+                'Corte al ' . now()->format('d/m/Y'),
+                ['Facturas' => count($items), 'Total por Pagar' => 'Q ' . number_format($totalPend, 2)],
+                $headers,
+                $pdfRows,
+                'antiguedad-cxp-' . now()->format('Y-m-d') . '.pdf',
+                [5, 7, 8],
+                ['TOTALES', count($items) . ' facturas', '', '', '', '', '', '', 'Q ' . number_format($totalPend, 2)]
+            );
         }
 
-        $xlsRows = array_map(fn ($i) => [$i['nit'], $i['proveedor'], $i['factura'], $i['fecha_factura'], $i['fecha_vencimiento'], (int) $i['dias_atraso'], $i['tramo'], (float) $i['total'], (float) $i['saldo_pendiente']], $items);
-        return $this->descargarExcelInstitucional($request, 'Antigüedad CxP', 'Antigüedad de Saldos — Cuentas por Pagar', 'Corte al ' . now()->format('d/m/Y'), ['Total por Pagar' => $totalPend], $headers, $xlsRows, [['TOTALES', '', '', '', '', '', '', '', $totalPend]], 'Antiguedad_CxP_' . now()->format('Y-m-d') . '.xlsx', [7, 8], [], [0, 2]);
+        $xlsRows = array_map(fn ($i) => [
+            $i['nit'],
+            $i['proveedor'],
+            $i['factura'],
+            $i['fecha_factura'],
+            $i['fecha_vencimiento'],
+            (int) $i['dias_atraso'],
+            $i['tramo'],
+            (float) $i['total'],
+            (float) $i['saldo_pendiente'],
+        ], $items);
+
+        return $this->descargarExcelInstitucional(
+            $request,
+            'Antigüedad CxP',
+            'Antigüedad de Saldos — Cuentas por Pagar',
+            'Corte al ' . now()->format('d/m/Y'),
+            ['Total por Pagar' => $totalPend],
+            $headers,
+            $xlsRows,
+            [['TOTALES', '', '', '', '', '', '', '', $totalPend]],
+            'Antiguedad_CxP_' . now()->format('Y-m-d') . '.xlsx',
+            [7, 8],
+            [],
+            [0, 2]
+        );
     }
 
-    // ==================== NOTAS DE CRÉDITO FEL & RETENCIONES ====================
+    // ==================== 4. FEL: VENTAS CERTIFICADAS, NCRE Y ANULACIÓN DTE ====================
+
+    public function listarVentasCertificadas(Request $request): JsonResponse
+    {
+        $sucursalId = $this->resolverSucursalPermitida($request);
+        $ventas = Venta::query()
+            ->when($sucursalId, fn ($q) => $q->where('sucursal_id', $sucursalId))
+            ->where(fn ($w) => $w->where('certificada', true)->orWhereNotNull('uuid_fel'))
+            ->select(
+                'id',
+                'codigo_venta',
+                'cliente_nombre',
+                'cliente_nit',
+                'serie_factura',
+                'numero_factura',
+                'uuid_fel',
+                'total_final',
+                'precio_final',
+                'fecha_certificacion',
+                'fecha_venta',
+                'fel_anulada',
+                'fel_motivo_anulacion',
+                'fel_anulacion_pdf_path',
+                'fel_anulado_en'
+            )
+            ->orderByDesc('id')
+            ->limit(150)
+            ->get();
+
+        return response()->json(['success' => true, 'data' => $ventas]);
+    }
 
     public function listarNotasCreditoFel(): JsonResponse
     {
-        $items = DB::table('fel_notas_credito')->orderByDesc('fecha_emision')->limit(200)->get();
+        $items = FelNotaCredito::query()
+            ->leftJoin('ventas', 'ventas.id', '=', 'fel_notas_credito.venta_id')
+            ->leftJoin('ctb_diario', 'ctb_diario.id', '=', 'fel_notas_credito.diario_id')
+            ->select(
+                'fel_notas_credito.*',
+                'ventas.codigo_venta',
+                'ventas.cliente_nombre',
+                'ventas.cliente_nit',
+                'ctb_diario.numero_comprobante as poliza_numero'
+            )
+            ->orderByDesc('fel_notas_credito.fecha_emision')
+            ->orderByDesc('fel_notas_credito.id')
+            ->limit(200)
+            ->get();
+
         return response()->json(['success' => true, 'data' => $items]);
     }
 
-    public function registrarNotaCreditoFel(Request $request): JsonResponse
+    private function authorizeFiscal(Request $request): ?JsonResponse
     {
-        $data = $request->validate([
-            'venta_id' => 'required|integer|exists:ventas,id',
-            'monto' => 'required|numeric|min:0.01',
-            'motivo' => 'required|string|min:5|max:255',
-            'fecha_emision' => 'nullable|date',
-        ]);
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'No autenticado.'], 401);
+        }
 
-        $id = DB::table('fel_notas_credito')->insertGetId([
-            'venta_id' => $data['venta_id'],
-            'fecha_emision' => $data['fecha_emision'] ?? now()->toDateString(),
-            'monto' => round((float) $data['monto'], 2),
-            'motivo' => $data['motivo'],
-            'estado' => 'REGISTRADA',
-            'usuario_id' => Auth::id(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        $rol = strtolower((string) ($user->rol ?? $user->role ?? ''));
+        $rolesPermitidos = ['superadmin', 'administrador', 'admin', 'contador', 'gerente'];
+        $permitido = in_array($rol, $rolesPermitidos, true)
+            || ($user->hasPermission('compras_operativas', 'crear')
+                || $user->hasPermission('ventas', 'anular')
+                || $user->hasPermission('contabilidad', 'crear'));
 
-        return response()->json(['success' => true, 'id' => $id, 'message' => 'Nota de Crédito FEL (NCRE) registrada.'], 201);
+        if (!$permitido) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No tienes permiso para ejecutar operaciones fiscales FEL o retenciones.',
+            ], 403);
+        }
+
+        return null;
     }
 
-    public function listarRetenciones(): JsonResponse
+    public function registrarNotaCreditoFel(EmitirNotaCreditoFelRequest $request): JsonResponse
     {
-        $items = DB::table('retenciones_fiscales')->orderByDesc('fecha')->limit(200)->get();
+        if ($denied = $this->authorizeFiscal($request)) {
+            return $denied;
+        }
+        try {
+            $ncre = $this->comprasService->emitirNotaCreditoFel($request->validated(), Auth::id());
+
+            return response()->json([
+                'success' => true,
+                'id' => $ncre->id,
+                'data' => $ncre,
+                'message' => "Nota de Crédito FEL (NCRE) {$ncre->estado}.",
+            ], 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (RuntimeException $e) {
+            return response()->json($this->formatoErrorPeriodo($e), 422);
+        }
+    }
+
+    public function certificarNotaCreditoPorVenta(EmitirNotaCreditoFelRequest $request, int $ventaId): JsonResponse
+    {
+        if ($denied = $this->authorizeFiscal($request)) {
+            return $denied;
+        }
+        try {
+            $data = $request->validated();
+            $data['venta_id'] = $ventaId;
+            $data['certificar_ahora'] = true;
+            $ncre = $this->comprasService->emitirNotaCreditoFel($data, Auth::id());
+
+            return response()->json([
+                'success' => true,
+                'id' => $ncre->id,
+                'data' => $ncre,
+                'message' => "Nota de Crédito FEL (NCRE) {$ncre->estado}.",
+            ], 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (RuntimeException $e) {
+            return response()->json($this->formatoErrorPeriodo($e), 422);
+        }
+    }
+
+    public function notaCreditoPdf(Request $request, int $id)
+    {
+        $ncre = FelNotaCredito::with('venta')->findOrFail($id);
+        $venta = $ncre->venta;
+
+        if ($ncre->pdf_path && Storage::disk('public')->exists($ncre->pdf_path)) {
+            $content = Storage::disk('public')->get($ncre->pdf_path);
+            return response($content, 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => ($request->boolean('inline') ? 'inline' : 'attachment') . '; filename="ncre-' . $ncre->id . '.pdf"',
+            ]);
+        }
+
+        $ctx = $this->obtenerContextoInstitucional($venta?->sucursal_id);
+        $doc = TbDoc::obtenerPlantilla('nota_credito_fel', $venta?->sucursal_id);
+
+        $pdf = Pdf::loadView('reportes.compras.nota-credito-fel', [
+            'ncre' => $ncre,
+            'venta' => $venta,
+            'ctx' => $ctx,
+            'doc' => $doc,
+        ])->setPaper('A4', 'portrait');
+
+        $fileName = 'nota-credito-' . ($ncre->numero_ncre ?: $ncre->id) . '.pdf';
+        return $request->boolean('inline') ? $pdf->stream($fileName) : $pdf->download($fileName);
+    }
+
+    public function anularDteFactura(AnularDteFelRequest $request, int $ventaId): JsonResponse
+    {
+        if ($denied = $this->authorizeFiscal($request)) {
+            return $denied;
+        }
+        try {
+            $venta = $this->comprasService->anularDteVenta($ventaId, $request->validated('motivo'), Auth::id());
+
+            return response()->json([
+                'success' => true,
+                'data' => $venta,
+                'message' => 'DTE anulado formalmente y evidencia XML/PDF registrada.',
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (RuntimeException $e) {
+            return response()->json($this->formatoErrorPeriodo($e), 422);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Error al anular DTE: ' . $e->getMessage()], 422);
+        }
+    }
+
+    // ==================== 5. RETENCIONES FISCALES (ISR / IVA) ====================
+
+    public function listarRetenciones(Request $request): JsonResponse
+    {
+        $tipo = $request->input('tipo');
+        $items = $this->obtenerRetencionesQuery($request, $tipo)->get();
+
         return response()->json(['success' => true, 'data' => $items]);
     }
 
-    public function registrarRetencion(Request $request): JsonResponse
+    public function registrarRetencion(RegistrarRetencionRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'tipo' => 'required|in:ISR,IVA',
-            'sentido' => 'required|in:SOPORTADA,PRACTICADA',
-            'proveedor_id' => 'nullable|integer',
-            'compra_operativa_id' => 'nullable|integer',
-            'numero_constancia' => 'required|string|max:80',
-            'fecha' => 'required|date',
-            'base' => 'required|numeric|min:0.01',
-            'porcentaje' => 'required|numeric|min:0.01|max:100',
-        ]);
+        if ($denied = $this->authorizeFiscal($request)) {
+            return $denied;
+        }
+        try {
+            $sucursalId = $this->resolverSucursalPermitida($request) ?? Auth::user()?->sucursal_id;
+            $ret = $this->comprasService->registrarRetencion($request->validated(), $sucursalId, Auth::id());
 
-        $monto = round(((float) $data['base']) * (((float) $data['porcentaje']) / 100), 2);
-        $id = DB::table('retenciones_fiscales')->insertGetId([
-            'tipo' => $data['tipo'],
-            'sentido' => $data['sentido'],
-            'proveedor_id' => $data['proveedor_id'] ?? null,
-            'compra_operativa_id' => $data['compra_operativa_id'] ?? null,
-            'numero_constancia' => $data['numero_constancia'],
-            'fecha' => $data['fecha'],
-            'base' => round((float) $data['base'], 2),
-            'porcentaje' => round((float) $data['porcentaje'], 2),
-            'monto' => $monto,
-            'usuario_id' => Auth::id(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+            return response()->json([
+                'success' => true,
+                'id' => $ret->id,
+                'monto' => (float) $ret->monto,
+                'data' => $ret,
+                'message' => 'Retención fiscal registrada y contabilizada.',
+            ], 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (RuntimeException $e) {
+            return response()->json($this->formatoErrorPeriodo($e), 422);
+        }
+    }
 
-        return response()->json(['success' => true, 'id' => $id, 'monto' => $monto, 'message' => 'Retención fiscal registrada.'], 201);
+    public function exportarRetenciones(Request $request, string $formato)
+    {
+        $tipo = $request->input('tipo');
+        $rows = $this->obtenerRetencionesQuery($request, $tipo)->get();
+        $totalBase = round((float) $rows->sum('base'), 2);
+        $totalMonto = round((float) $rows->sum('monto'), 2);
+
+        $headers = ['Fecha', 'Tipo', 'Sentido', 'Constancia', 'NIT Proveedor', 'Proveedor', 'Base', '%', 'Monto Retenido'];
+        if ($formato === 'pdf') {
+            $pdfRows = $rows->map(fn ($r) => [
+                Carbon::parse($r->fecha)->format('d/m/Y'),
+                $r->tipo,
+                $r->sentido,
+                (string) $r->numero_constancia,
+                (string) ($r->proveedor_nit ?? 'N/A'),
+                (string) ($r->proveedor_nombre ?? 'N/A'),
+                'Q ' . number_format((float) $r->base, 2),
+                number_format((float) $r->porcentaje, 2) . '%',
+                'Q ' . number_format((float) $r->monto, 2),
+            ])->values()->all();
+
+            return $this->renderPdfInstitucional(
+                $request,
+                'Reporte de Retenciones Fiscales (ISR / IVA)',
+                'Generado el ' . now()->format('d/m/Y H:i'),
+                [
+                    'Constancias' => $rows->count(),
+                    'Total Base' => 'Q ' . number_format($totalBase, 2),
+                    'Total Retenido' => 'Q ' . number_format($totalMonto, 2),
+                ],
+                $headers,
+                $pdfRows,
+                'retenciones-fiscales-' . now()->format('Y-m-d') . '.pdf',
+                [6, 7, 8],
+                ['TOTALES', '', '', $rows->count() . ' reg.', '', '', 'Q ' . number_format($totalBase, 2), '', 'Q ' . number_format($totalMonto, 2)]
+            );
+        }
+
+        $xlsRows = $rows->map(fn ($r) => [
+            Carbon::parse($r->fecha)->format('d/m/Y'),
+            $r->tipo,
+            $r->sentido,
+            (string) $r->numero_constancia,
+            (string) ($r->proveedor_nit ?? ''),
+            (string) ($r->proveedor_nombre ?? ''),
+            round((float) $r->base, 2),
+            round((float) $r->porcentaje, 2) / 100,
+            round((float) $r->monto, 2),
+        ])->values()->all();
+
+        return $this->descargarExcelInstitucional(
+            $request,
+            'Retenciones',
+            'Reporte de Retenciones Fiscales (ISR / IVA)',
+            'Generado el ' . now()->format('d/m/Y'),
+            ['Total Retenido' => $totalMonto],
+            $headers,
+            $xlsRows,
+            [['TOTALES', '', '', '', '', '', $totalBase, '', $totalMonto]],
+            'Retenciones_Fiscales_' . now()->format('Y-m-d') . '.xlsx',
+            moneyCols: [6, 8],
+            percentCols: [7],
+            textCols: [3, 4]
+        );
+    }
+
+    private function obtenerRetencionesQuery(Request $request, ?string $tipo)
+    {
+        $sucursalId = $this->resolverSucursalPermitida($request);
+
+        return RetencionFiscal::query()
+            ->leftJoin('proveedores', 'proveedores.id', '=', 'retenciones_fiscales.proveedor_id')
+            ->leftJoin('ctb_diario', 'ctb_diario.id', '=', 'retenciones_fiscales.diario_id')
+            ->select(
+                'retenciones_fiscales.*',
+                'proveedores.nit as proveedor_nit',
+                'proveedores.razon_social as proveedor_nombre',
+                'ctb_diario.numero_comprobante as poliza_numero'
+            )
+            ->when($sucursalId, fn ($q) => $q->where('retenciones_fiscales.sucursal_id', $sucursalId))
+            ->when($tipo && $tipo !== 'todos', fn ($q) => $q->where('retenciones_fiscales.tipo', $tipo))
+            ->orderByDesc('retenciones_fiscales.fecha')
+            ->orderByDesc('retenciones_fiscales.id')
+            ->limit(300);
+    }
+
+    private function formatoErrorPeriodo(RuntimeException $e): array
+    {
+        $esCerrado = str_contains(strtoupper($e->getMessage()), 'CERRADO');
+        return [
+            'success' => false,
+            'code' => $esCerrado ? 'PERIODO_CONTABLE_CERRADO' : 'ERROR_COMPRAS',
+            'message' => $e->getMessage(),
+        ];
     }
 }

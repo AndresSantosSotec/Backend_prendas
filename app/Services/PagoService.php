@@ -70,7 +70,7 @@ class PagoService
             $moraTotal = 0.0;
             $otrosTotal = 0.0;
             $diasMora = 0;
-            $diasGracia = 0; // Para Créditos Prendarios NO se aplican días de gracia
+            $diasGracia = max(0, (int) ($credito->dias_gracia ?? 0));
             $paramMora = ParametrizacionMora::obtenerConfiguracion($credito->sucursal_id);
             $moraService = app(MoraService::class);
 
@@ -284,7 +284,7 @@ class PagoService
         $diasMora = 0;
 
         if ($credito->fecha_vencimiento && $fechaCalculo->gt($credito->fecha_vencimiento)) {
-            $diasGracia = 0; // Sin días de gracia en prendario
+            $diasGracia = max(0, (int) ($credito->dias_gracia ?? 0));
 
             // Usar parametrización de mora para días laborales
             $paramMora = ParametrizacionMora::obtenerConfiguracion($credito->sucursal_id);
@@ -2240,9 +2240,10 @@ class PagoService
         }
 
         foreach ($cuotasFuturas as $cuota) {
-            // Actualizar capital proyectado con el nuevo saldo del crédito
-            $cuota->capital_proyectado = $credito->capital_pendiente;
-            $cuota->capital_pendiente = max(0, (float) $credito->capital_pendiente - (float) ($cuota->capital_pagado ?? 0));
+            // Actualizar capital sin restar dos veces capital_pagado (credito->capital_pendiente ya descuenta lo pagado)
+            $capitalPagadoCuota = (float) ($cuota->capital_pagado ?? 0);
+            $cuota->capital_proyectado = round((float) $credito->capital_pendiente + $capitalPagadoCuota, 2);
+            $cuota->capital_pendiente = max(0, round((float) $credito->capital_pendiente, 2));
 
             if ($recalcularInteres && $nuevoInteres !== null) {
                 $interesPagado = (float) ($cuota->interes_pagado ?? 0);

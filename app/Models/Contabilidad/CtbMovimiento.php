@@ -24,6 +24,7 @@ class CtbMovimiento extends Model
         'proveedor_id',
         'banco_ctb_id',
         'centro_costo_id',
+        'fuente_fondo_id',
     ];
 
     protected $casts = [
@@ -85,6 +86,11 @@ class CtbMovimiento extends Model
     public function bancoCTB(): BelongsTo
     {
         return $this->belongsTo(CtbBanco::class, 'banco_ctb_id');
+    }
+
+    public function fuenteFondo(): BelongsTo
+    {
+        return $this->belongsTo(CtbFuenteFondo::class, 'fuente_fondo_id');
     }
 
     /**

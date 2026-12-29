@@ -8,17 +8,23 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Extender ctb_bancos sin romper nada existente
+        // Extender ctb_bancos sin romper nada existente (idempotente, sin ->after() frágil)
         if (Schema::hasTable('ctb_bancos')) {
             Schema::table('ctb_bancos', function (Blueprint $table) {
                 if (!Schema::hasColumn('ctb_bancos', 'tb_banco_id')) {
-                    $table->unsignedBigInteger('tb_banco_id')->nullable()->after('id');
+                    $table->unsignedBigInteger('tb_banco_id')->nullable();
                 }
-                if (!Schema::hasColumn('ctb_bancos', 'correlativo_cheque_actual')) {
-                    $table->unsignedBigInteger('correlativo_cheque_actual')->default(1)->after('saldo_actual');
+                if (!Schema::hasColumn('ctb_bancos', 'codigo_banco')) {
+                    $table->string('codigo_banco', 30)->nullable();
+                }
+                if (!Schema::hasColumn('ctb_bancos', 'nombre_banco')) {
+                    $table->string('nombre_banco', 120)->nullable();
                 }
                 if (!Schema::hasColumn('ctb_bancos', 'abreviatura')) {
-                    $table->string('abreviatura', 30)->nullable()->after('nombre_banco');
+                    $table->string('abreviatura', 30)->nullable();
+                }
+                if (!Schema::hasColumn('ctb_bancos', 'correlativo_cheque_actual')) {
+                    $table->unsignedBigInteger('correlativo_cheque_actual')->default(1);
                 }
             });
         }

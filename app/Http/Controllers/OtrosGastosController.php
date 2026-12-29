@@ -138,7 +138,7 @@ class OtrosGastosController extends Controller
         }
         $canSeeAll = in_array($user->rol, ['superadmin', 'administrador']);
 
-        $query = OtroGastoMovimiento::with(['tipo_gasto', 'user', 'sucursal'])
+        $query = OtroGastoMovimiento::with(['tipo_gasto', 'user:id,name,email', 'sucursal:id,nombre'])
             ->where('estado', '!=', 'anulado');
 
         // Filtros
@@ -162,6 +162,15 @@ class OtrosGastosController extends Controller
         }
         if ($request->filled('otro_gasto_tipo_id')) {
             $query->where('otro_gasto_tipo_id', $request->otro_gasto_tipo_id);
+        }
+        if ($request->filled('buscar')) {
+            $buscar = trim((string) $request->buscar);
+            $query->where(function ($q) use ($buscar) {
+                $q->where('concepto', 'LIKE', "%{$buscar}%")
+                    ->orWhere('numero_recibo', 'LIKE', "%{$buscar}%")
+                    ->orWhereHas('user', fn ($qu) => $qu->where('name', 'LIKE', "%{$buscar}%"))
+                    ->orWhereHas('tipo_gasto', fn ($qt) => $qt->where('nombre', 'LIKE', "%{$buscar}%"));
+            });
         }
 
         if ($request->boolean('all', false)) {
@@ -212,6 +221,9 @@ class OtrosGastosController extends Controller
             'fecha'              => 'nullable|date',
             'numero_recibo'      => 'nullable|string|max:80',
             'forma_pago'         => 'nullable|in:efectivo,transferencia,cheque,otro',
+            'es_depreciable'     => 'nullable|boolean',
+            'af_categoria_id'    => 'nullable|integer|exists:af_categorias,id',
+            'proveedor_id'       => 'nullable|integer|exists:proveedores,id',
         ]);
 
         $tipo   = OtroGastoTipo::findOrFail($validated['otro_gasto_tipo_id']);
@@ -262,7 +274,28 @@ class OtrosGastosController extends Controller
                 'numero_recibo'      => $validated['numero_recibo'] ?? null,
                 'forma_pago'         => $validated['forma_pago'] ?? 'efectivo',
                 'estado'             => 'aplicado',
+                'es_depreciable'     => (bool) ($validated['es_depreciable'] ?? false),
+                'af_categoria_id'    => $validated['af_categoria_id'] ?? null,
+                'proveedor_id'       => $validated['proveedor_id'] ?? null,
             ]);
+
+            // Puente automático hacia Bandeja de Activos Fijos Pendientes
+            if (!empty($validated['es_depreciable']) && $tipo->tipo === 'egreso' && \Illuminate\Support\Facades\Schema::hasTable('af_bandeja_pendientes')) {
+                DB::table('af_bandeja_pendientes')->insertOrIgnore([
+                    'origen_modulo'     => 'OTROS_GASTOS',
+                    'origen_id'         => $registro->id,
+                    'origen_linea_id'   => 0,
+                    'fecha_adquisicion' => $fecha,
+                    'descripcion'       => $registro->concepto,
+                    'costo_adquisicion' => round((float) $registro->monto, 2),
+                    'af_categoria_id'   => $validated['af_categoria_id'] ?? null,
+                    'proveedor_id'      => $validated['proveedor_id'] ?? null,
+                    'sucursal_id'       => $sucursalId,
+                    'estado'            => 'PENDIENTE',
+                    'created_at'        => now(),
+                    'updated_at'        => now(),
+                ]);
+            }
 
             // Registrar asiento contable automático
             try {
@@ -331,6 +364,20 @@ class OtrosGastosController extends Controller
                 'estado'          => 'anulado',
                 'anulado_motivo'  => $request->motivo,
             ]);
+
+            if (\Illuminate\Support\Facades\Schema::hasTable('af_bandeja_pendientes')) {
+                DB::table('af_bandeja_pendientes')
+                    ->where('origen_modulo', 'OTROS_GASTOS')
+                    ->where('origen_id', $registro->id)
+                    ->where('estado', 'PENDIENTE')
+                    ->update([
+                        'estado'          => 'DESCARTADO',
+                        'motivo_descarte' => 'Gasto origen anulado: ' . $request->motivo,
+                        'descartado_por'  => $user->id,
+                        'descartado_en'   => now(),
+                        'updated_at'      => now(),
+                    ]);
+            }
 
             // Anular el movimiento de caja correspondiente si existe
             if ($registro->movimiento_caja_id) {

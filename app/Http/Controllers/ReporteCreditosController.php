@@ -76,10 +76,8 @@ class ReporteCreditosController extends Controller
             ->whereDate('fecha_desembolso', '<=', $fechaCorte->toDateString())
             ->withoutTrashed();
 
-        $fechaDesde = $request->fecha_desde ?? $request->fecha_inicio;
-        if ($fechaDesde) {
-            $query->whereDate('fecha_desembolso', '>=', $fechaDesde);
-        }
+        // Cartera consolidada es un corte histórico del libro completo.
+        // fecha_desde/fecha_inicio del período no deben recortar originaciones.
 
         if ($request->sucursal_id) {
             $query->where('sucursal_id', $request->sucursal_id);

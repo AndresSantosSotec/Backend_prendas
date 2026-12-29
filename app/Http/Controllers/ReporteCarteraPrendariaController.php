@@ -228,8 +228,7 @@ class ReporteCarteraPrendariaController extends BaseReporteController
         $hoy = Carbon::now()->startOfDay();
 
         $query = CreditoPrendario::with(['cliente', 'sucursal', 'tasador', 'cajero', 'planInteres', 'prendas.categoriaProducto'])
-            ->whereIn('estado', ['vigente', 'vencido', 'en_mora'])
-            ->where('capital_pendiente', '>', 0);
+            ->carteraActiva();
 
         if ($sucursalId) {
             $query->where('sucursal_id', $sucursalId);
@@ -403,8 +402,7 @@ class ReporteCarteraPrendariaController extends BaseReporteController
         $prendasQ = Prenda::with(['categoriaProducto', 'creditoPrendario.cliente', 'sucursal'])
             ->where('estado', 'en_custodia');
         $creditosQ = CreditoPrendario::with(['cliente', 'sucursal', 'prendas'])
-            ->whereIn('estado', ['vigente', 'vencido', 'en_mora'])
-            ->where('capital_pendiente', '>', 0);
+            ->carteraActiva();
 
         if ($sucursalId) {
             $prendasQ->where('sucursal_id', $sucursalId);

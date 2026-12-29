@@ -33,8 +33,7 @@ class ReporteGerencialController extends Controller
         $hoy = Carbon::now()->startOfDay();
 
         $query = CreditoPrendario::with(['prendas'])
-            ->whereIn('estado', ['vigente', 'vencido', 'en_mora'])
-            ->where('capital_pendiente', '>', 0);
+            ->carteraActiva();
 
         if ($sucursalId && $sucursalId !== 'todas') {
             $query->where('sucursal_id', (int) $sucursalId);
@@ -746,7 +745,7 @@ class ReporteGerencialController extends Controller
         $buscar = trim((string) $request->input('buscar', ''));
         $hoy = Carbon::now()->startOfDay();
 
-        $query = CreditoPrendario::with(['cliente'])
+        $query = CreditoPrendario::with(['cliente', 'prendas'])
             ->whereNotIn('estado', ['anulado', 'rechazado']);
 
         if ($sucursalId && $sucursalId !== 'todas') {
@@ -778,7 +777,7 @@ class ReporteGerencialController extends Controller
             $clientes[$cid]['total_prestado_historico'] += (float) ($c->monto_desembolsado ?: $c->monto_aprobado ?: 0);
             $clientes[$cid]['interes_pagado'] += (float) ($c->interes_pagado ?? 0);
 
-            if (in_array($c->estado, ['vigente', 'vencido', 'en_mora'], true) && (float) $c->capital_pendiente > 0) {
+            if ($c->estaEnCarteraActiva()) {
                 $clientes[$cid]['contratos_activos']++;
                 $clientes[$cid]['capital_pendiente'] += (float) $c->capital_pendiente;
                 if ($c->fecha_vencimiento && Carbon::parse($c->fecha_vencimiento)->startOfDay()->lt($hoy)) {
@@ -942,8 +941,7 @@ class ReporteGerencialController extends Controller
                 ->get();
 
             $carteraActiva = CreditoPrendario::where('sucursal_id', $s->id)
-                ->whereIn('estado', ['vigente', 'vencido', 'en_mora'])
-                ->where('capital_pendiente', '>', 0)
+                ->carteraActiva()
                 ->get();
 
             $colocado = round((float) $empenosPeriodo->sum(fn ($c) => (float) ($c->monto_desembolsado ?: $c->monto_aprobado ?: 0)), 2);

@@ -9,6 +9,8 @@ use App\Models\CreditoPrendario;
 use App\Models\Sucursal;
 use App\Models\User;
 use App\Models\CajaAperturaCierre;
+use App\Models\ConfiguracionSistema;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -20,9 +22,16 @@ class PagoCreditoNormalTest extends TestCase
     private $user;
     private $cliente;
 
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
+        Carbon::setTestNow(Carbon::parse('2026-06-10 10:00:00'));
 
         $this->sucursal = Sucursal::create([
             'codigo' => 'SUC-01',
@@ -61,6 +70,7 @@ class PagoCreditoNormalTest extends TestCase
         $this->seed(\Database\Seeders\TipoPolizaSeeder::class);
         $this->seed(\Database\Seeders\PlanCuentasSeeder::class);
         $this->seed(\Database\Seeders\ParametrizacionCuentasContablesSeeder::class);
+        ConfiguracionSistema::establecer('credito_modo_calculo_interes', 'mensual', 'string');
     }
 
     public function test_pago_cuota_completa_con_cuota_vencida(): void

@@ -7,6 +7,7 @@ use App\Models\BovedaMovimiento;
 use App\Models\CajaAperturaCierre;
 use App\Models\ConfiguracionSistema;
 use App\Models\MovimientoCaja;
+use App\Models\Permission;
 use App\Models\Sucursal;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -44,7 +45,7 @@ class CajaVaultIntegrationTest extends TestCase
             'sucursal_id' => $this->sucursal->id,
         ]);
 
-        // Crear una bóveda activa con saldo inicial de 5000
+        // Crear una bóveda activa con saldo inicial de 5000 (y su movimiento inicial aprobado)
         $this->boveda = Boveda::create([
             'codigo' => 'BOV-001',
             'nombre' => 'Bóveda Principal',
@@ -58,6 +59,18 @@ class CajaVaultIntegrationTest extends TestCase
             'requiere_aprobacion' => true,
             'responsable_id' => $this->user->id,
             'creado_por' => $this->user->id,
+        ]);
+
+        BovedaMovimiento::create([
+            'boveda_id' => $this->boveda->id,
+            'usuario_id' => $this->user->id,
+            'sucursal_id' => $this->sucursal->id,
+            'tipo_movimiento' => 'entrada',
+            'monto' => 5000.00,
+            'concepto' => 'Saldo inicial de bóveda para test',
+            'estado' => 'aprobado',
+            'aprobado_por' => $this->user->id,
+            'fecha_aprobacion' => now(),
         ]);
     }
 
@@ -84,8 +97,8 @@ class CajaVaultIntegrationTest extends TestCase
             'fecha_apertura' => now()->toDateString(),
         ]);
         $response->assertStatus(200)
-            ->assertJsonPath('caja.estado', 'abierta')
-            ->assertJsonPath('caja.saldo_inicial', 1000);
+            ->assertJsonPath('caja.estado', 'abierta');
+        $this->assertEquals(1000.0, (float) $response->json('caja.saldo_inicial'));
 
         $cajaId = $response->json('caja.id');
 
@@ -100,11 +113,11 @@ class CajaVaultIntegrationTest extends TestCase
             'concepto' => 'Ingreso de prueba desconectado',
         ]);
         $response->assertStatus(200)
-            ->assertJsonPath('movimiento.estado', 'aplicado')
-            ->assertJsonPath('movimiento.monto', 500);
+            ->assertJsonPath('movimiento.estado', 'aplicado');
+        $this->assertEquals(500.0, (float) $response->json('movimiento.monto'));
 
-        // No debe haber movimientos de bóveda creados
-        $this->assertEquals(0, BovedaMovimiento::count());
+        // No debe haber movimientos de bóveda creados (solo el saldo inicial de setUp)
+        $this->assertEquals(1, BovedaMovimiento::count());
     }
 
     /**
@@ -134,7 +147,7 @@ class CajaVaultIntegrationTest extends TestCase
             'boveda_origen_id' => $this->boveda->id,
         ]);
         $response->assertStatus(422)
-            ->assertJsonFragment(['error' => 'La bóveda seleccionada no tiene fondos suficientes. Saldo disponible: 5000']);
+            ->assertJsonFragment(['error' => 'La bóveda seleccionada no tiene fondos suficientes. Saldo disponible: 5000.00']);
 
         // 4. Abrir correctamente especificando boveda_origen_id
         $response = $this->actingAs($this->user)->postJson('/api/v1/cajas/abrir', [
@@ -166,9 +179,24 @@ class CajaVaultIntegrationTest extends TestCase
         // 1. Activar integración
         ConfiguracionSistema::updateOrCreate(['clave' => 'cash_vault_integration_enabled'], ['valor' => '1', 'tipo' => 'boolean']);
 
-        // 2. Abrir caja
+        // 2. Crear cajero con permiso de movimientos de caja (SIN permiso de aprobación de bóveda) y abrir su caja
+        $cajero = User::create([
+            'name' => 'Cajero Test',
+            'username' => 'cajero_test',
+            'email' => 'cajero@example.com',
+            'password' => bcrypt('password'),
+            'rol' => 'cajero',
+            'activo' => true,
+            'sucursal_id' => $this->sucursal->id,
+        ]);
+        $permMov = Permission::firstOrCreate(
+            ['modulo' => 'caja', 'accion' => 'ver_movimientos'],
+            ['descripcion' => 'Ver/registrar movimientos de caja']
+        );
+        $cajero->permissions()->attach($permMov->id);
+
         $caja = CajaAperturaCierre::create([
-            'user_id' => $this->user->id,
+            'user_id' => $cajero->id,
             'sucursal_id' => $this->sucursal->id,
             'fecha_apertura' => now()->toDateString(),
             'hora_apertura' => now()->toTimeString(),
@@ -177,8 +205,8 @@ class CajaVaultIntegrationTest extends TestCase
             'boveda_origen_id' => $this->boveda->id,
         ]);
 
-        // 3. Registrar incremento en modo integrado (debe quedar pendiente)
-        $response = $this->actingAs($this->user)->postJson('/api/v1/cajas/movimientos', [
+        // 3. Cajero registra incremento en modo integrado (debe quedar pendiente de aprobación)
+        $response = $this->actingAs($cajero)->postJson('/api/v1/cajas/movimientos', [
             'caja_id' => $caja->id,
             'tipo' => 'incremento',
             'monto' => 500.00,

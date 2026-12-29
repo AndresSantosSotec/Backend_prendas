@@ -382,7 +382,16 @@ class AuditLog
                 continue; // No incluir campos sensibles
             }
 
-            if (is_string($value) && strlen($value) > 500) {
+            if ($value instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
+                $result[$key] = [
+                    '_file' => true,
+                    'name' => $value->getClientOriginalName(),
+                    'mime' => $value->getClientMimeType(),
+                    'size' => $value->getSize(),
+                ];
+            } elseif (is_object($value) && !($value instanceof \JsonSerializable)) {
+                $result[$key] = get_class($value);
+            } elseif (is_string($value) && strlen($value) > 500) {
                 $result[$key] = substr($value, 0, 500) . '...[truncado]';
             } elseif (is_array($value)) {
                 $result[$key] = $this->sanitizeInput($value);

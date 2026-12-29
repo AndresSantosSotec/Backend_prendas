@@ -164,7 +164,7 @@ class FelService
     }
 
     /**
-     * Anular una factura previamente certificada
+     * Anular una factura previamente certificada, guardando evidencia XML y PDF.
      *
      * @param Venta $venta
      * @param string $motivo
@@ -173,15 +173,23 @@ class FelService
      */
     public function anularFactura(Venta $venta, string $motivo): array
     {
+        $anulacionXml = $this->generarAnulacionXml($venta, $motivo);
+        $stamp = now()->format('Ymd_His');
+        $xmlPath = "fel/anulacion_{$venta->id}_{$stamp}.xml";
+        $pdfPath = "fel/anulacion_{$venta->id}_{$stamp}.pdf";
+
         if (!config('fel.enabled')) {
             Log::info("Anulación FEL desactivada. Simulando para venta ID {$venta->id}.");
+            $this->guardarEvidenciaAnulacion($venta, $motivo, $anulacionXml, $xmlPath, $pdfPath);
+
             return [
                 'success' => true,
-                'mensaje' => 'Anulación simulada exitosamente (FEL desactivado)'
+                'mensaje' => 'Anulación simulada exitosamente (FEL desactivado)',
+                'xml' => $anulacionXml,
+                'xml_path' => $xmlPath,
+                'pdf_path' => $pdfPath,
             ];
         }
-
-        $anulacionXml = $this->generarAnulacionXml($venta, $motivo);
 
         $soapBody = '<?xml version="1.0" encoding="utf-8"?>
 <Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/">
@@ -214,12 +222,12 @@ class FelService
             }
 
             $responseBody = $response->body();
-            
+
             // Limpiar namespaces
             $cleanXml = preg_replace('/(<\/?[a-zA-Z0-9\-]+):/', '<', $responseBody);
             $cleanXml = preg_replace('/ xmlns:[a-zA-Z0-9\-]+="[^"]+"/', '', $cleanXml);
-            
-            $xmlObj = simplexml_load_string($cleanXml);
+
+            $xmlObj = simplexml_load_string($cleanXml, 'SimpleXMLElement', LIBXML_NONET | LIBXML_NOCDATA);
             if (!$xmlObj) {
                 throw new \Exception("No se pudo parsear el XML de respuesta de anulación.");
             }
@@ -245,14 +253,264 @@ class FelService
                 throw new \Exception("Error en anulación SAT: " . ($resultado['mensaje'] ?? 'Error desconocido'));
             }
 
+            $pdfBase64 = (string) ($responseNode->RepresentacionGrafica ?? '');
+            $this->guardarEvidenciaAnulacion($venta, $motivo, $anulacionXml, $xmlPath, $pdfPath, $pdfBase64 ?: null);
+
             return [
                 'success' => true,
-                'mensaje' => $resultado['mensaje'] ?? 'Anulación exitosa'
+                'mensaje' => $resultado['mensaje'] ?? 'Anulación exitosa',
+                'xml' => $anulacionXml,
+                'xml_path' => $xmlPath,
+                'pdf_path' => $pdfPath,
             ];
 
         } catch (\Exception $e) {
             Log::error("Error de anulación FEL en venta ID {$venta->id}: " . $e->getMessage());
             throw $e;
+        }
+    }
+
+    /**
+     * Certificar una Nota de Crédito FEL (DTE NCRE) ligada a una factura original.
+     */
+    public function certificarNotaCredito(Venta $venta, float $monto, string $motivo, ?string $fechaEmision = null): array
+    {
+        $xml = $this->generarNotaCreditoXml($venta, $monto, $motivo, $fechaEmision);
+
+        if (!config('fel.enabled')) {
+            $uuid = strtoupper(bin2hex(random_bytes(16)));
+            $serie = 'NCRE';
+            $numero = (string) random_int(100000, 999999);
+            $xmlPath = "fel/ncre_{$uuid}.xml";
+            $pdfPath = null;
+
+            try {
+                Storage::disk('public')->put($xmlPath, $xml);
+            } catch (\Throwable $e) {
+                Log::warning("No se pudo guardar XML simulado NCRE: " . $e->getMessage());
+            }
+
+            return [
+                'success' => true,
+                'uuid' => $uuid,
+                'serie' => $serie,
+                'numero' => $numero,
+                'fecha_certificacion' => now(),
+                'xml' => $xml,
+                'xml_path' => $xmlPath,
+                'pdf_path' => $pdfPath,
+                'simulado' => true,
+            ];
+        }
+
+        $soapBody = '<?xml version="1.0" encoding="utf-8"?>
+<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/">
+  <Body>
+    <CertificacionDocumento xmlns="http://apicertificacion.desa.tekra.com.gt:8080/certificacion/wsdl/">
+      <Autenticacion>
+        <pn_usuario>' . htmlspecialchars(config('fel.user')) . '</pn_usuario>
+        <pn_clave>' . htmlspecialchars(config('fel.password')) . '</pn_clave>
+        <pn_cliente>' . htmlspecialchars(config('fel.client')) . '</pn_cliente>
+        <pn_contrato>' . htmlspecialchars(config('fel.contract')) . '</pn_contrato>
+        <pn_id_origen>Sistema Facturacion</pn_id_origen>
+        <pn_ip_origen>' . htmlspecialchars(request()->ip() ?: '127.0.0.1') . '</pn_ip_origen>
+        <pn_firmar_emisor>SI</pn_firmar_emisor>
+        <pn_validar_identificador>SI</pn_validar_identificador>
+      </Autenticacion>
+      <Documento><![CDATA[' . $xml . ']]></Documento>
+    </CertificacionDocumento>
+  </Body>
+</Envelope>';
+
+        try {
+            $response = Http::withHeaders([
+                'Content-Type' => 'text/xml; charset=utf-8',
+                'SOAPAction' => '""',
+            ])->send('POST', config('fel.soap_url'), [
+                'body' => $soapBody,
+            ]);
+
+            if (!$response->successful()) {
+                throw new \Exception("Error de comunicación con el certificador NCRE (HTTP " . $response->status() . ")");
+            }
+
+            $responseBody = $response->body();
+            $cleanXml = preg_replace('/(<\/?[a-zA-Z0-9\-]+):/', '<', $responseBody);
+            $cleanXml = preg_replace('/ xmlns:[a-zA-Z0-9\-]+="[^"]+"/', '', $cleanXml);
+            $xmlObj = simplexml_load_string($cleanXml, 'SimpleXMLElement', LIBXML_NONET | LIBXML_NOCDATA);
+            if (!$xmlObj) {
+                throw new \Exception("No se pudo parsear la respuesta SOAP de Nota de Crédito.");
+            }
+
+            $responseNode = $xmlObj->Body->CertificacionDocumentoResponse ?? null;
+            if (!$responseNode) {
+                $found = $this->buscarNodoRecursivo(json_decode(json_encode($xmlObj), true), 'CertificacionDocumentoResponse');
+                $responseNode = $found ? json_decode(json_encode($found)) : null;
+            }
+            if (!$responseNode) {
+                throw new \Exception("Respuesta inesperada del certificador NCRE.");
+            }
+
+            $resultado = json_decode((string) $responseNode->ResultadoCertificacion, true);
+            if (isset($resultado['error']) && $resultado['error'] !== 0) {
+                throw new \Exception("Error en certificación NCRE SAT: " . ($resultado['mensaje'] ?? 'Error desconocido'));
+            }
+
+            $uuid = (string) ($responseNode->NumeroAutorizacion ?? '');
+            $serie = (string) ($responseNode->SerieDocumento ?? 'NCRE');
+            $numero = (string) ($responseNode->NumeroDocumento ?? '');
+            $fechaCert = (string) ($responseNode->FechaHoraCertificacion ?? '');
+            $pdfBase64 = (string) ($responseNode->RepresentacionGrafica ?? '');
+
+            $xmlPath = "fel/ncre_{$uuid}.xml";
+            $pdfPath = null;
+            try {
+                Storage::disk('public')->put($xmlPath, $xml);
+                if (!empty($pdfBase64)) {
+                    $pdfPath = "fel/ncre_{$uuid}.pdf";
+                    Storage::disk('public')->put($pdfPath, base64_decode($pdfBase64));
+                }
+            } catch (\Throwable $e) {
+                Log::warning("No se pudo guardar archivos NCRE: " . $e->getMessage());
+            }
+
+            return [
+                'success' => true,
+                'uuid' => $uuid,
+                'serie' => $serie,
+                'numero' => $numero,
+                'fecha_certificacion' => $fechaCert ? Carbon::parse($fechaCert) : now(),
+                'xml' => $xml,
+                'xml_path' => $xmlPath,
+                'pdf_path' => $pdfPath,
+                'simulado' => false,
+            ];
+        } catch (\Exception $e) {
+            Log::error("Error al certificar NCRE para venta ID {$venta->id}: " . $e->getMessage());
+            throw $e;
+        }
+    }
+
+    /**
+     * Genera el XML oficial SAT para Nota de Crédito (DTE NCRE).
+     */
+    public function generarNotaCreditoXml(Venta $venta, float $monto, string $motivo, ?string $fechaEmision = null): string
+    {
+        $fechaHora = ($fechaEmision ? Carbon::parse($fechaEmision) : now())->format('Y-m-d\TH:i:sP');
+        $fechaOrigen = ($venta->fecha_certificacion ?? $venta->created_at ?? now())->format('Y-m-d');
+        $uuidOrigen = htmlspecialchars((string) ($venta->uuid_fel ?: $venta->no_autorizacion ?: 'SIN-UUID'));
+        $serieOrigen = htmlspecialchars((string) ($venta->serie_factura ?: $venta->serie_documento ?: 'FACT'));
+        $numeroOrigen = htmlspecialchars((string) ($venta->numero_factura ?: $venta->numero_documento ?: $venta->id));
+
+        $emisorNit = htmlspecialchars((string) config('fel.emisor.nit', 'CF'));
+        $emisorNombre = htmlspecialchars((string) config('fel.emisor.nombre', 'DigiPrenda'));
+        $emisorNombreComercial = htmlspecialchars((string) config('fel.emisor.nombre_comercial', $emisorNombre));
+        $emisorDireccion = htmlspecialchars((string) config('fel.emisor.direccion', 'GUATEMALA'));
+        $emisorMunicipio = htmlspecialchars((string) config('fel.emisor.municipio', 'GUATEMALA'));
+        $emisorDepartamento = htmlspecialchars((string) config('fel.emisor.departamento', 'GUATEMALA'));
+        $emisorCodigoPostal = htmlspecialchars((string) config('fel.emisor.codigo_postal', '01001'));
+        $emisorAfiliacionIva = htmlspecialchars((string) config('fel.emisor.afiliacion_iva', 'GEN'));
+        $establecimiento = htmlspecialchars((string) ($venta->sucursal->codigo ?? 1));
+
+        $receptorNit = preg_replace('/[^a-zA-Z0-9]/', '', (string) ($venta->cliente_nit ?? 'CF'));
+        if (strtoupper($receptorNit) === 'CF' || $receptorNit === '') {
+            $receptorNit = 'CF';
+        }
+        $receptorNombre = htmlspecialchars((string) ($venta->cliente_nombre ?: 'CONSUMIDOR FINAL'));
+        $receptorCorreo = htmlspecialchars((string) ($venta->cliente_email ?? ''));
+
+        $total = round($monto, 4);
+        $gravable = round($total / 1.12, 4);
+        $impuesto = round($total - $gravable, 4);
+        $motivoEsc = htmlspecialchars($motivo);
+
+        return '<?xml version="1.0" encoding="UTF-8"?>
+<dte:GTDocumento Version="0.1" xmlns:dte="http://www.sat.gob.gt/dte/fel/0.2.0" xmlns:cno="http://www.sat.gob.gt/face2/ComplementoReferenciaNota/0.1.0">
+  <dte:SAT ClaseDocumento="dte">
+    <dte:DTE ID="DatosCertificados">
+      <dte:DatosEmision ID="DatosEmision">
+        <dte:DatosGenerales Tipo="NCRE" FechaHoraEmision="' . $fechaHora . '" CodigoMoneda="GTQ" />
+        <dte:Emisor NITEmisor="' . $emisorNit . '" NombreEmisor="' . $emisorNombre . '" CodigoEstablecimiento="' . $establecimiento . '" NombreComercial="' . $emisorNombreComercial . '" CorreoEmisor="" AfiliacionIVA="' . $emisorAfiliacionIva . '">
+          <dte:DireccionEmisor>
+            <dte:Direccion>' . $emisorDireccion . '</dte:Direccion>
+            <dte:CodigoPostal>' . $emisorCodigoPostal . '</dte:CodigoPostal>
+            <dte:Municipio>' . $emisorMunicipio . '</dte:Municipio>
+            <dte:Departamento>' . $emisorDepartamento . '</dte:Departamento>
+            <dte:Pais>GT</dte:Pais>
+          </dte:DireccionEmisor>
+        </dte:Emisor>
+        <dte:Receptor IDReceptor="' . $receptorNit . '" NombreReceptor="' . $receptorNombre . '" CorreoReceptor="' . $receptorCorreo . '">
+          <dte:DireccionReceptor>
+            <dte:Direccion>GUATEMALA</dte:Direccion>
+            <dte:CodigoPostal>0</dte:CodigoPostal>
+            <dte:Municipio>GUATEMALA</dte:Municipio>
+            <dte:Departamento>GUATEMALA</dte:Departamento>
+            <dte:Pais>GT</dte:Pais>
+          </dte:DireccionReceptor>
+        </dte:Receptor>
+        <dte:Items>
+          <dte:Item NumeroLinea="1" BienOServicio="S">
+            <dte:Cantidad>1.0000</dte:Cantidad>
+            <dte:Descripcion>Nota de Crédito: ' . $motivoEsc . '</dte:Descripcion>
+            <dte:PrecioUnitario>' . number_format($total, 4, '.', '') . '</dte:PrecioUnitario>
+            <dte:Precio>' . number_format($total, 4, '.', '') . '</dte:Precio>
+            <dte:Descuento>0.0000</dte:Descuento>
+            <dte:Impuestos>
+              <dte:Impuesto>
+                <dte:NombreCorto>IVA</dte:NombreCorto>
+                <dte:CodigoUnidadGravable>1</dte:CodigoUnidadGravable>
+                <dte:MontoGravable>' . number_format($gravable, 4, '.', '') . '</dte:MontoGravable>
+                <dte:MontoImpuesto>' . number_format($impuesto, 4, '.', '') . '</dte:MontoImpuesto>
+              </dte:Impuesto>
+            </dte:Impuestos>
+            <dte:Total>' . number_format($total, 4, '.', '') . '</dte:Total>
+          </dte:Item>
+        </dte:Items>
+        <dte:Totales>
+          <dte:TotalImpuestos>
+            <dte:TotalImpuesto NombreCorto="IVA" TotalMontoImpuesto="' . number_format($impuesto, 4, '.', '') . '" />
+          </dte:TotalImpuestos>
+          <dte:GranTotal>' . number_format($total, 4, '.', '') . '</dte:GranTotal>
+        </dte:Totales>
+        <dte:Complementos>
+          <dte:Complemento IDComplemento="ReferenciasNota" NombreComplemento="ReferenciasNota" URIComplemento="http://www.sat.gob.gt/face2/ComplementoReferenciaNota/0.1.0">
+            <cno:ReferenciasNota Version="0.0" NumeroAutorizacionDocumentoOrigen="' . $uuidOrigen . '" FechaEmisionDocumentoOrigen="' . $fechaOrigen . '" MotivoAjuste="' . $motivoEsc . '" SerieDocumentoOrigen="' . $serieOrigen . '" NumeroDocumentoOrigen="' . $numeroOrigen . '" />
+          </dte:Complemento>
+        </dte:Complementos>
+      </dte:DatosEmision>
+    </dte:DTE>
+  </dte:SAT>
+</dte:GTDocumento>';
+    }
+
+    private function guardarEvidenciaAnulacion(
+        Venta $venta,
+        string $motivo,
+        string $anulacionXml,
+        string $xmlPath,
+        string $pdfPath,
+        ?string $pdfBase64 = null
+    ): void {
+        try {
+            Storage::disk('public')->put($xmlPath, $anulacionXml);
+
+            if ($pdfBase64) {
+                Storage::disk('public')->put($pdfPath, base64_decode($pdfBase64));
+                return;
+            }
+
+            if (class_exists(\Barryvdh\DomPDF\Facade\Pdf::class) && view()->exists('reportes.compras.anulacion-dte')) {
+                $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('reportes.compras.anulacion-dte', [
+                    'venta' => $venta,
+                    'motivo' => $motivo,
+                    'fechaAnulacion' => now()->format('d/m/Y H:i:s'),
+                    'empresa' => (string) config('fel.emisor.nombre', 'DigiPrenda'),
+                    'nitEmisor' => (string) config('fel.emisor.nit', 'CF'),
+                ])->setPaper('A4', 'portrait');
+                Storage::disk('public')->put($pdfPath, $pdf->output());
+            }
+        } catch (\Throwable $e) {
+            Log::warning("No se pudo guardar evidencia XML/PDF de anulación FEL: " . $e->getMessage());
         }
     }
 

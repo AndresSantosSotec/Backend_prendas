@@ -133,6 +133,20 @@ class TransferenciaPrendaController extends Controller
                     'destino' => $request->sucursal_destino_id,
                 ]);
 
+                try {
+                    app(\App\Services\NotificacionService::class)->notificar([
+                        'sucursal_id' => (int) $request->sucursal_destino_id,
+                        'rol_destino' => 'administrador',
+                        'tipo' => 'TRANSFERENCIA',
+                        'titulo' => "Transferencia de prenda solicitada ({$transferencia->codigo_transferencia})",
+                        'mensaje' => "Prenda #{$prenda->id} de sucursal {$sucursalOrigenId} a sucursal {$request->sucursal_destino_id}.",
+                        'modulo' => 'transferencias',
+                        'referencia_id' => $transferencia->id,
+                        'prioridad' => 'normal',
+                    ]);
+                } catch (\Throwable) {
+                }
+
                 return response()->json([
                     'success' => true,
                     'message' => 'Transferencia solicitada exitosamente',

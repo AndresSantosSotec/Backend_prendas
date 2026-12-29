@@ -219,6 +219,19 @@ class BaseReporteExcelExport implements FromArray, WithHeadings, ShouldAutoSize,
                         }
                     }
                 }
+
+                // Emitir fórmulas dinámicas =SUM(...) en la fila de totales cuando hay una única fila de resumen
+                if ($dataCount > 0 && count($this->summaryRows) === 1 && !empty($this->moneyCols)) {
+                    $summaryRowNum = 7 + $dataCount;
+                    $lastDataRow = 6 + $dataCount;
+                    $summaryRow = array_values($this->summaryRows[0]);
+                    foreach ($this->moneyCols as $zeroIdx) {
+                        if (array_key_exists($zeroIdx, $summaryRow) && is_numeric($summaryRow[$zeroIdx])) {
+                            $colLetter = Coordinate::stringFromColumnIndex($zeroIdx + 1);
+                            $sheet->setCellValue("{$colLetter}{$summaryRowNum}", "=SUM({$colLetter}7:{$colLetter}{$lastDataRow})");
+                        }
+                    }
+                }
             },
         ];
     }

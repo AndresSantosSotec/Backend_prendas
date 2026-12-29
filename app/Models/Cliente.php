@@ -37,12 +37,17 @@ class Cliente extends Model
         'sucursal',
         'tipo_cliente',
         'notas',
+        'es_pep',
+        'es_cpe',
+        'cargo_pep_cpe',
         'eliminado',
         'eliminado_en',
     ];
 
     protected $casts = [
         'fecha_nacimiento' => 'date',
+        'es_pep' => 'boolean',
+        'es_cpe' => 'boolean',
         'eliminado' => 'boolean',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',

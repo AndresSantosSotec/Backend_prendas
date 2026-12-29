@@ -164,6 +164,10 @@ class ReporteBancosFiscalController extends BaseReporteController
 
     public function libroBancos(Request $request, string $formato = 'json')
     {
+        if ($request->filled('cuenta_bancaria_id')) {
+            return app(BancoOperacionController::class)->reporteLibroBancos($request, $formato);
+        }
+
         $d = $this->buildLibroBancosData($request);
         if ($formato === 'json') {
             return response()->json(['success' => true, 'data' => $d['items'], 'estadisticas' => $d['estadisticas']]);
@@ -200,7 +204,7 @@ class ReporteBancosFiscalController extends BaseReporteController
         $fechaFin = $request->input('fecha_fin') ?? $request->input('fecha_hasta') ?? now()->toDateString();
         $sucursalId = $this->resolverSucursalPermitida($request);
 
-        $q = OtroGastoMovimiento::with(['tipoGasto', 'user', 'sucursal'])
+        $q = OtroGastoMovimiento::with(['tipo_gasto', 'user:id,name', 'sucursal:id,nombre'])
             ->where('estado', '!=', 'anulado')
             ->whereDate('fecha', '>=', $fechaInicio)
             ->whereDate('fecha', '<=', $fechaFin);
@@ -208,20 +212,35 @@ class ReporteBancosFiscalController extends BaseReporteController
         if ($sucursalId) {
             $q->where('sucursal_id', $sucursalId);
         }
+        if ($request->filled('tipo') && in_array(strtolower((string) $request->tipo), ['ingreso', 'egreso'], true)) {
+            $q->where('tipo', strtolower((string) $request->tipo));
+        }
+        if ($request->filled('user_id')) {
+            $q->where('user_id', (int) $request->user_id);
+        }
 
-        $items = $q->orderByDesc('fecha')->get()->map(fn ($g) => [
-            'fecha' => $g->fecha ? Carbon::parse($g->fecha)->format('d/m/Y') : '—',
-            'tipo' => strtoupper((string) ($g->tipo ?? 'EGRESO')),
-            'categoria' => $g->tipoGasto?->nombre ?? 'General',
-            'concepto' => (string) ($g->descripcion ?? $g->concepto ?? '—'),
-            'documento' => (string) ($g->numero_documento ?? $g->referencia ?? '—'),
-            'monto' => round((float) $g->monto, 2),
-            'cajero' => $g->user?->name ?? 'Sistema',
-            'sucursal' => $g->sucursal?->nombre ?? '—',
-        ])->values()->all();
+        $items = $q->orderByDesc('fecha')->orderByDesc('id')->get()->map(function ($g) {
+            $tipo = strtoupper((string) ($g->tipo ?? 'EGRESO'));
+            $monto = round((float) $g->monto, 2);
+            $usuarioNombre = $g->user?->name ?? 'Sistema';
+            return [
+                'fecha' => $g->fecha ? Carbon::parse($g->fecha)->format('d/m/Y') : '—',
+                'tipo' => $tipo,
+                'categoria' => $g->tipo_gasto?->nombre ?? 'General',
+                'concepto' => (string) ($g->concepto ?: $g->descripcion ?: '—'),
+                'forma_pago' => ucfirst((string) ($g->forma_pago ?? 'efectivo')),
+                'documento' => (string) ($g->numero_recibo ?? '—'),
+                'ingreso' => $tipo === 'INGRESO' ? $monto : 0.0,
+                'egreso' => $tipo !== 'INGRESO' ? $monto : 0.0,
+                'monto' => $monto,
+                'usuario' => $usuarioNombre,
+                'cajero' => $usuarioNombre,
+                'sucursal' => $g->sucursal?->nombre ?? '—',
+            ];
+        })->values()->all();
 
-        $ingresos = round(array_sum(array_map(fn ($i) => $i['tipo'] === 'INGRESO' ? $i['monto'] : 0, $items)), 2);
-        $egresos = round(array_sum(array_map(fn ($i) => $i['tipo'] !== 'INGRESO' ? $i['monto'] : 0, $items)), 2);
+        $ingresos = round(array_sum(array_column($items, 'ingreso')), 2);
+        $egresos = round(array_sum(array_column($items, 'egreso')), 2);
 
         $estadisticas = [
             'movimientos' => count($items),
@@ -239,9 +258,20 @@ class ReporteBancosFiscalController extends BaseReporteController
         if ($formato === 'json') {
             return response()->json(['success' => true, 'data' => $d['items'], 'estadisticas' => $d['estadisticas']]);
         }
-        $headers = ['Fecha', 'Tipo', 'Categoría', 'Concepto', 'Documento', 'Monto', 'Usuario', 'Sucursal'];
+        $headers = ['Fecha', 'Tipo', 'Categoría', 'Concepto', 'Forma Pago', 'Recibo', 'Ingreso', 'Egreso', 'Registrado Por', 'Sucursal'];
         if ($formato === 'pdf') {
-            $rows = array_map(fn ($i) => [$i['fecha'], $i['tipo'], $i['categoria'], mb_strimwidth($i['concepto'], 0, 45, '...'), $i['documento'], 'Q ' . number_format($i['monto'], 2), $i['cajero'], $i['sucursal']], $d['items']);
+            $rows = array_map(fn ($i) => [
+                $i['fecha'],
+                $i['tipo'],
+                $i['categoria'],
+                mb_strimwidth($i['concepto'], 0, 40, '...'),
+                $i['forma_pago'],
+                $i['documento'],
+                $i['ingreso'] > 0 ? 'Q ' . number_format($i['ingreso'], 2) : '—',
+                $i['egreso'] > 0 ? 'Q ' . number_format($i['egreso'], 2) : '—',
+                $i['usuario'],
+                $i['sucursal'],
+            ], $d['items']);
             return $this->renderPdfInstitucional(
                 $request,
                 'Reporte de Caja Chica y Otros Ingresos / Egresos',
@@ -250,13 +280,24 @@ class ReporteBancosFiscalController extends BaseReporteController
                 $headers,
                 $rows,
                 "caja-chica-otros-gastos-{$d['fechaInicio']}-al-{$d['fechaFin']}.pdf",
-                [5],
-                ['TOTALES', $d['estadisticas']['movimientos'] . ' movs', '', '', '', 'Q ' . number_format($d['estadisticas']['neto'], 2), '', '']
+                [6, 7],
+                ['TOTALES', $d['estadisticas']['movimientos'] . ' movs', '', '', '', '', 'Q ' . number_format($d['estadisticas']['total_ingresos'], 2), 'Q ' . number_format($d['estadisticas']['total_egresos'], 2), 'Neto: Q ' . number_format($d['estadisticas']['neto'], 2), '']
             );
         }
-        $rows = array_map(fn ($i) => [$i['fecha'], $i['tipo'], $i['categoria'], $i['concepto'], $i['documento'], (float) $i['monto'], $i['cajero'], $i['sucursal']], $d['items']);
-        $summary = [['TOTALES (Neto)', $d['estadisticas']['movimientos'] . ' movs', '', '', '', (float) $d['estadisticas']['neto'], '', '']];
-        return $this->descargarExcelInstitucional($request, 'Caja Chica y Gastos', 'Reporte de Caja Chica y Otros Ingresos / Egresos', "Período: {$d['fechaInicio']} al {$d['fechaFin']}", ['Egresos' => (float) $d['estadisticas']['total_egresos']], $headers, $rows, $summary, "Caja_Chica_Otros_Gastos_{$d['fechaInicio']}_al_{$d['fechaFin']}.xlsx", [5], [], [4]);
+        $rows = array_map(fn ($i) => [
+            $i['fecha'],
+            $i['tipo'],
+            $i['categoria'],
+            $i['concepto'],
+            $i['forma_pago'],
+            $i['documento'],
+            (float) $i['ingreso'],
+            (float) $i['egreso'],
+            $i['usuario'],
+            $i['sucursal'],
+        ], $d['items']);
+        $summary = [['TOTALES', $d['estadisticas']['movimientos'] . ' movs', '', '', '', '', (float) $d['estadisticas']['total_ingresos'], (float) $d['estadisticas']['total_egresos'], 'Neto: Q ' . number_format($d['estadisticas']['neto'], 2), '']];
+        return $this->descargarExcelInstitucional($request, 'Caja Chica y Gastos', 'Reporte de Caja Chica y Otros Ingresos / Egresos', "Período: {$d['fechaInicio']} al {$d['fechaFin']}", ['Ingresos' => (float) $d['estadisticas']['total_ingresos'], 'Egresos' => (float) $d['estadisticas']['total_egresos'], 'Neto' => (float) $d['estadisticas']['neto']], $headers, $rows, $summary, "Caja_Chica_Otros_Gastos_{$d['fechaInicio']}_al_{$d['fechaFin']}.xlsx", [6, 7], [], [5, 8]);
     }
 
     // =========================================================================
@@ -436,8 +477,7 @@ class ReporteBancosFiscalController extends BaseReporteController
     {
         $sucursalId = $this->resolverSucursalPermitida($request);
         $q = CreditoPrendario::with(['cliente', 'sucursal'])
-            ->whereIn('estado', ['vigente', 'vencido', 'en_mora'])
-            ->where('capital_pendiente', '>', 0);
+            ->carteraActiva();
         if ($sucursalId) {
             $q->where('sucursal_id', $sucursalId);
         }

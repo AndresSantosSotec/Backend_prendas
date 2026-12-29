@@ -71,45 +71,22 @@ class DashboardController extends Controller
                 ->where('eliminado', false)
                 ->count();
 
-            // Créditos activos (vigente, en_mora, vencido)
-            $creditosActivos = CreditoPrendario::whereIn('estado', [
-                'vigente',
-                'en_mora',
-                'vencido'
-            ])->count();
+            // Cartera viva: mismo universo que Cartera Activa Consolidada al día de hoy
+            $creditosActivos = CreditoPrendario::carteraActiva()->count();
 
-            // Créditos vencidos específicamente
-            $creditosVencidos = CreditoPrendario::where('estado', 'vencido')
-                ->orWhere('estado', 'en_mora')
+            $creditosVencidos = CreditoPrendario::carteraActiva()
+                ->whereIn('estado', ['vencido', 'en_mora'])
                 ->count();
 
-            // Total prestado en créditos activos
-            $totalPrestado = CreditoPrendario::whereIn('estado', [
-                'vigente',
-                'en_mora',
-                'vencido'
-            ])->sum('monto_desembolsado');
+            $totalPrestado = CreditoPrendario::carteraActiva()->sum('monto_desembolsado');
 
-            // Saldo pendiente total (capital + intereses + mora)
-            $totalCapitalPendiente = (float) CreditoPrendario::whereIn('estado', [
-                'vigente',
-                'en_mora',
-                'vencido'
-            ])->sum('capital_pendiente');
+            $totalCapitalPendiente = (float) CreditoPrendario::carteraActiva()->sum('capital_pendiente');
 
-            $totalInteresPendiente = (float) CreditoPrendario::whereIn('estado', [
-                'vigente',
-                'en_mora',
-                'vencido'
-            ])->get()->sum(function ($credito) {
+            $totalInteresPendiente = (float) CreditoPrendario::carteraActiva()->get()->sum(function ($credito) {
                 return $credito->interes_generado - $credito->interes_pagado;
             });
 
-            $totalMoraPendiente = (float) CreditoPrendario::whereIn('estado', [
-                'vigente',
-                'en_mora',
-                'vencido'
-            ])->get()->sum(function ($credito) {
+            $totalMoraPendiente = (float) CreditoPrendario::carteraActiva()->get()->sum(function ($credito) {
                 return $credito->mora_generada - $credito->mora_pagada;
             });
 
@@ -155,9 +132,8 @@ class DashboardController extends Controller
             // Total recuperado (cobros + ventas operacionales)
             $totalRecuperado = (float) ($recuperadoCobros + $recuperadoVentas);
 
-            // Saldo pendiente restando lo recuperado por ventas del capital adeudado
-            $capitalPendienteAjustado = max(0, $totalCapitalPendiente - $recuperadoVentas);
-            $totalSaldo = (float) ($capitalPendienteAjustado + $totalInteresPendiente + $totalMoraPendiente);
+            // El saldo es el capital vivo. Las ventas ya sacaron esos créditos de la cartera.
+            $totalSaldo = (float) ($totalCapitalPendiente + $totalInteresPendiente + $totalMoraPendiente);
 
             // Estadísticas adicionales
             $creditosPorEstado = CreditoPrendario::select('estado', DB::raw('count(*) as total'))
@@ -176,7 +152,8 @@ class DashboardController extends Controller
                 ->count();
 
             // Créditos próximos a vencer (próximos 7 días)
-            $creditosProximosVencer = CreditoPrendario::where('estado', 'vigente')
+            $creditosProximosVencer = CreditoPrendario::carteraActiva()
+                ->where('estado', 'vigente')
                 ->whereBetween('fecha_vencimiento', [
                     Carbon::now(),
                     Carbon::now()->addDays(7)

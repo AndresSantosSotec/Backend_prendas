@@ -32,11 +32,16 @@ class CtbDiario extends Model
         'compra_id',
         'caja_id',
         'numero_documento',
+        'doc_banco',
+        'cod_aux',
         'glosa',
         'fecha_documento',
         'fecha_contabilizacion',
         'sucursal_id',
+        'fuente_fondo_id',
+        'centro_costo_sucursal_id',
         'usuario_id',
+        'usuario_asignado_id',
         'estado',
         'editable',
         'aprobado_por',
@@ -44,6 +49,7 @@ class CtbDiario extends Model
         'anulado_por',
         'fecha_anulacion',
         'motivo_anulacion',
+        'deleted_by',
     ];
 
     protected $casts = [
@@ -119,11 +125,32 @@ class CtbDiario extends Model
     }
 
     /**
+     * Fuente de fondos asociada
+     */
+    public function fuenteFondo(): BelongsTo
+    {
+        return $this->belongsTo(CtbFuenteFondo::class, 'fuente_fondo_id');
+    }
+
+    /**
+     * Centro de costo por sucursal
+     */
+    public function centroCostoSucursal(): BelongsTo
+    {
+        return $this->belongsTo(Sucursal::class, 'centro_costo_sucursal_id');
+    }
+
+    /**
      * Usuario que registró
      */
     public function usuario(): BelongsTo
     {
         return $this->belongsTo(User::class, 'usuario_id');
+    }
+
+    public function usuarioAsignado(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'usuario_asignado_id');
     }
 
     /**

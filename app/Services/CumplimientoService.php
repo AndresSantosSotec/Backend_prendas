@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Cliente;
 use App\Models\Compra;
+use App\Models\CreditoMovimiento;
 use App\Models\CreditoPrendario;
 use App\Models\MovimientoCaja;
 use App\Models\Recibo;
@@ -12,6 +13,7 @@ use App\Models\Venta;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class CumplimientoService
 {
@@ -286,7 +288,10 @@ class CumplimientoService
         $busqueda = !empty($filtros['buscar']) ? trim(mb_strtolower($filtros['buscar'])) : null;
         $sucursalId = !empty($filtros['sucursal_id']) ? (int) $filtros['sucursal_id'] : null;
 
-        $query = Cliente::query()->where('eliminado', false);
+        $query = Cliente::query();
+        if (Schema::hasColumn('clientes', 'eliminado')) {
+            $query->where('eliminado', false);
+        }
 
         if ($busqueda) {
             $query->where(function ($q) use ($busqueda) {
@@ -298,7 +303,7 @@ class CumplimientoService
             });
         }
 
-        $clientes = $query->orderBy('created_at', 'desc')->limit(200)->get();
+        $clientes = $query->orderBy('created_at', 'desc')->get();
 
         $evaluados = $clientes->map(function ($cliente) {
             $dpiValido = !empty($cliente->dpi) && strlen(preg_replace('/\D/', '', (string) $cliente->dpi)) >= 13;
@@ -348,16 +353,49 @@ class CumplimientoService
             ];
         });
 
+        // Contadores globales sobre el padrón filtrado por búsqueda (antes del filtro de estado)
+        $totalGeneral = $evaluados->count();
+        $completos = $evaluados->where('estado_expediente', 'COMPLETO')->count();
+        $parciales = $evaluados->where('estado_expediente', 'PARCIAL')->count();
+        $incompletos = $evaluados->where('estado_expediente', 'INCOMPLETO')->count();
+
         if ($estadoExpediente !== 'todos') {
             $evaluados = $evaluados->filter(fn ($c) => mb_strtolower($c['estado_expediente']) === mb_strtolower($estadoExpediente))->values();
         }
 
+        $total = $evaluados->count();
+        $perPageRaw = $filtros['per_page'] ?? 25;
+        $esTodos = is_string($perPageRaw) && in_array(strtolower(trim($perPageRaw)), ['all', 'todos'], true);
+        if (!$esTodos && is_numeric($perPageRaw) && (int) $perPageRaw <= 0) {
+            $esTodos = true;
+        }
+
+        if ($esTodos) {
+            $currentPage = 1;
+            $lastPage = 1;
+            $perPageEfectivo = max(1, $total);
+            $pagina = $evaluados->values();
+        } else {
+            $perPageEfectivo = min(500, max(1, (int) $perPageRaw));
+            $lastPage = max(1, (int) ceil($total / $perPageEfectivo));
+            $currentPage = min($lastPage, max(1, (int) ($filtros['page'] ?? 1)));
+            $pagina = $evaluados->slice(($currentPage - 1) * $perPageEfectivo, $perPageEfectivo)->values();
+        }
+
         return [
-            'total_clientes' => $evaluados->count(),
-            'completos' => $evaluados->where('estado_expediente', 'COMPLETO')->count(),
-            'parciales' => $evaluados->where('estado_expediente', 'PARCIAL')->count(),
-            'incompletos' => $evaluados->where('estado_expediente', 'INCOMPLETO')->count(),
-            'clientes' => $evaluados->all(),
+            'total_clientes' => $totalGeneral,
+            'completos' => $completos,
+            'parciales' => $parciales,
+            'incompletos' => $incompletos,
+            'clientes' => $pagina->all(),
+            'meta' => [
+                'current_page' => $currentPage,
+                'last_page' => $lastPage,
+                'per_page' => $perPageEfectivo,
+                'total' => $total,
+                'from' => $total > 0 ? (($currentPage - 1) * $perPageEfectivo) + 1 : 0,
+                'to' => $total > 0 ? min($total, $currentPage * $perPageEfectivo) : 0,
+            ],
         ];
     }
 
@@ -395,7 +433,7 @@ class CumplimientoService
 
             $matriz[] = [
                 'mes_numero' => $mes,
-                'mes_nombre' => $mesNombres[$mes],
+                'mes_nombre' => $mesesNombres[$mes],
                 'anio' => $año,
                 'total_operaciones' => $opsMes->count(),
                 'monto_total_efectivo' => (float) $opsMes->sum('monto_efectivo'),
@@ -485,21 +523,48 @@ class CumplimientoService
 
         // 1. DESEMBOLSOS DE CRÉDITO PRENDARIO (Salida de efectivo hacia el cliente)
         $creditosQuery = CreditoPrendario::with(['cliente', 'sucursal', 'cajero'])
-            ->whereBetween('created_at', [$fechaInicio, $fechaFin])
-            ->where('monto_prestado', '>=', $montoMinimo);
+            ->whereNotIn('estado', ['anulado', 'rechazado'])
+            ->where(function ($q) use ($fechaInicio, $fechaFin) {
+                $q->whereBetween('fecha_desembolso', [$fechaInicio->toDateString(), $fechaFin->toDateString()])
+                    ->orWhere(function ($q2) use ($fechaInicio, $fechaFin) {
+                        $q2->whereNull('fecha_desembolso')
+                            ->whereBetween('created_at', [$fechaInicio, $fechaFin]);
+                    });
+            })
+            ->where(function ($q) use ($montoMinimo) {
+                $q->where('monto_desembolsado', '>=', $montoMinimo)
+                    ->orWhere(function ($q2) use ($montoMinimo) {
+                        $q2->where(function ($q3) {
+                            $q3->whereNull('monto_desembolsado')->orWhere('monto_desembolsado', '<=', 0);
+                        })->where('monto_aprobado', '>=', $montoMinimo);
+                    })
+                    ->orWhere(function ($q2) use ($montoMinimo) {
+                        $q2->where(function ($q3) {
+                            $q3->whereNull('monto_desembolsado')->orWhere('monto_desembolsado', '<=', 0);
+                        })->where(function ($q4) {
+                            $q4->whereNull('monto_aprobado')->orWhere('monto_aprobado', '<=', 0);
+                        })->where('monto_solicitado', '>=', $montoMinimo);
+                    });
+            });
 
         if ($sucursalId) {
             $creditosQuery->where('sucursal_id', $sucursalId);
         }
 
         foreach ($creditosQuery->get() as $credito) {
+            $montoCredito = (float) ($credito->monto_desembolsado > 0
+                ? $credito->monto_desembolsado
+                : ($credito->monto_aprobado > 0
+                    ? $credito->monto_aprobado
+                    : ($credito->monto_solicitado ?? 0)));
+
             $items->push([
                 'id' => 'CRED-' . $credito->id,
                 'tipo_operacion' => 'credito_desembolso',
                 'tipo_label' => 'Desembolso Crédito Prendario',
                 'codigo_transaccion' => $credito->numero_credito,
                 'fecha_hora' => $credito->fecha_desembolso ? $credito->fecha_desembolso->toDateTimeString() : $credito->created_at->toDateTimeString(),
-                'monto_efectivo' => (float) $credito->monto_prestado,
+                'monto_efectivo' => $montoCredito,
                 'moneda' => 'GTQ',
                 'cliente_id' => $credito->cliente_id,
                 'cliente_codigo' => $credito->cliente?->codigo_cliente,
@@ -517,6 +582,7 @@ class CumplimientoService
 
         // 2. COMPRAS DIRECTAS DE PRENDAS (Pago en efectivo al cliente)
         $comprasQuery = Compra::with(['cliente', 'sucursal', 'usuario'])
+            ->whereNotIn('estado', ['anulada', 'cancelada'])
             ->whereBetween('created_at', [$fechaInicio, $fechaFin])
             ->where('monto_pagado', '>=', $montoMinimo);
 
@@ -536,7 +602,7 @@ class CumplimientoService
                 'cliente_id' => $compra->cliente_id,
                 'cliente_codigo' => $compra->cliente?->codigo_cliente,
                 'cliente_nombre' => $compra->cliente_nombre ?: ($compra->cliente?->nombre_completo ?? 'N/A'),
-                'cliente_dpi' => $compra->cliente_dpi ?: ($compra->cliente?->dpi ?? ''),
+                'cliente_dpi' => $compra->cliente_documento ?: ($compra->cliente?->dpi ?? ''),
                 'cliente_nit' => $compra->cliente?->nit ?? '',
                 'cliente_direccion' => $compra->cliente?->direccion ?? '',
                 'cliente_profesion' => $compra->cliente?->profesion ?? '',
@@ -548,7 +614,7 @@ class CumplimientoService
         }
 
         // 3. RECIBOS DE PAGO / ABONO DE CRÉDITOS (Entrada de efectivo desde el cliente)
-        $recibosQuery = Recibo::with(['cliente', 'sucursal', 'credito'])
+        $recibosQuery = Recibo::with(['cliente', 'sucursal', 'credito', 'usuario'])
             ->whereBetween('fecha', [$fechaInicio->toDateString(), $fechaFin->toDateString()])
             ->where('estado', '!=', 'anulado')
             ->where('monto', '>=', $montoMinimo);
@@ -558,12 +624,15 @@ class CumplimientoService
         }
 
         foreach ($recibosQuery->get() as $recibo) {
+            $fechaRecibo = $recibo->fecha?->toDateString() ?? $recibo->created_at?->toDateString() ?? '';
+            $horaRecibo = $recibo->created_at?->format('H:i:s') ?? '00:00:00';
+
             $items->push([
                 'id' => 'REC-' . $recibo->id,
                 'tipo_operacion' => 'pago_recibo',
                 'tipo_label' => 'Recibo de Pago / Abono',
                 'codigo_transaccion' => $recibo->numero_recibo,
-                'fecha_hora' => $recibo->fecha->toDateString() . ' ' . $recibo->created_at->format('H:i:s'),
+                'fecha_hora' => trim($fechaRecibo . ' ' . $horaRecibo),
                 'monto_efectivo' => (float) $recibo->monto,
                 'moneda' => 'GTQ',
                 'cliente_id' => $recibo->cliente_id,
@@ -576,28 +645,97 @@ class CumplimientoService
                 'cliente_telefono' => $recibo->cliente?->telefono ?? '',
                 'sucursal_id' => $recibo->sucursal_id,
                 'sucursal_nombre' => $recibo->sucursal?->nombre ?? 'Principal',
-                'usuario_nombre' => 'Cajero',
+                'usuario_nombre' => $recibo->usuario?->name ?? 'Cajero',
             ]);
         }
 
+        // 3b. PAGOS REALES DE CRÉDITOS EN EFECTIVO (credito_movimientos)
+        if (Schema::hasTable('credito_movimientos')) {
+            $movQuery = CreditoMovimiento::with(['creditoPrendario.cliente', 'sucursal', 'usuario'])
+                ->where('estado', 'activo')
+                ->where('forma_pago', 'efectivo')
+                ->whereNotIn('tipo_movimiento', ['desembolso', 'reversion', 'cargo_mora', 'cargo_administracion'])
+                ->whereBetween('fecha_movimiento', [$fechaInicio->toDateString(), $fechaFin->toDateString()])
+                ->where('monto_total', '>=', $montoMinimo);
+
+            if ($sucursalId) {
+                $movQuery->where('sucursal_id', $sucursalId);
+            }
+
+            foreach ($movQuery->get() as $mov) {
+                $cli = $mov->creditoPrendario?->cliente;
+                $fechaMov = $mov->fecha_movimiento?->toDateString() ?? $mov->created_at?->toDateString() ?? '';
+                $horaMov = $mov->fecha_registro?->format('H:i:s') ?? $mov->created_at?->format('H:i:s') ?? '00:00:00';
+
+                $items->push([
+                    'id' => 'CMOV-' . $mov->id,
+                    'tipo_operacion' => 'pago_recibo',
+                    'tipo_label' => 'Pago de Crédito (Efectivo)',
+                    'codigo_transaccion' => $mov->numero_recibo ?: $mov->numero_movimiento,
+                    'fecha_hora' => trim($fechaMov . ' ' . $horaMov),
+                    'monto_efectivo' => (float) $mov->monto_total,
+                    'moneda' => 'GTQ',
+                    'cliente_id' => $cli?->id,
+                    'cliente_codigo' => $cli?->codigo_cliente,
+                    'cliente_nombre' => $cli?->nombre_completo ?? 'N/A',
+                    'cliente_dpi' => $cli?->dpi ?? '',
+                    'cliente_nit' => $cli?->nit ?? '',
+                    'cliente_direccion' => $cli?->direccion ?? '',
+                    'cliente_profesion' => $cli?->profesion ?? '',
+                    'cliente_telefono' => $cli?->telefono ?? '',
+                    'sucursal_id' => $mov->sucursal_id,
+                    'sucursal_nombre' => $mov->sucursal?->nombre ?? 'Principal',
+                    'usuario_nombre' => $mov->usuario?->name ?? 'Cajero',
+                ]);
+            }
+        }
+
         // 4. VENTAS DE MERCADERÍA / PRENDAS (Entrada en efectivo)
-        $ventasQuery = Venta::with(['cliente', 'sucursal'])
-            ->whereBetween('created_at', [$fechaInicio, $fechaFin])
+        $hasTotalFinal = Schema::hasColumn('ventas', 'total_final');
+        $hasPrecioFinal = Schema::hasColumn('ventas', 'precio_final');
+
+        $ventasQuery = Venta::with(['cliente', 'sucursal', 'vendedor'])
+            ->whereNotIn('estado', ['cancelada', 'anulada'])
             ->where('metodo_pago', 'efectivo')
-            ->where('total', '>=', $montoMinimo);
+            ->where(function ($q) use ($fechaInicio, $fechaFin) {
+                $q->whereBetween('fecha_venta', [$fechaInicio, $fechaFin])
+                    ->orWhere(function ($q2) use ($fechaInicio, $fechaFin) {
+                        $q2->whereNull('fecha_venta')
+                            ->whereBetween('created_at', [$fechaInicio, $fechaFin]);
+                    });
+            });
+
+        if ($hasTotalFinal && $hasPrecioFinal) {
+            $ventasQuery->where(function ($q) use ($montoMinimo) {
+                $q->where('total_final', '>=', $montoMinimo)
+                    ->orWhere(function ($q2) use ($montoMinimo) {
+                        $q2->where(function ($q3) {
+                            $q3->whereNull('total_final')->orWhere('total_final', '<=', 0);
+                        })->where('precio_final', '>=', $montoMinimo);
+                    });
+            });
+        } elseif ($hasTotalFinal) {
+            $ventasQuery->where('total_final', '>=', $montoMinimo);
+        } elseif ($hasPrecioFinal) {
+            $ventasQuery->where('precio_final', '>=', $montoMinimo);
+        }
 
         if ($sucursalId) {
             $ventasQuery->where('sucursal_id', $sucursalId);
         }
 
         foreach ($ventasQuery->get() as $venta) {
+            $montoVenta = (float) ($hasTotalFinal && $venta->total_final > 0
+                ? $venta->total_final
+                : ($hasPrecioFinal ? ($venta->precio_final ?? 0) : 0));
+
             $items->push([
                 'id' => 'VENT-' . $venta->id,
                 'tipo_operacion' => 'venta_mercaderia',
                 'tipo_label' => 'Venta en Efectivo',
                 'codigo_transaccion' => $venta->codigo_venta,
-                'fecha_hora' => $venta->created_at->toDateTimeString(),
-                'monto_efectivo' => (float) $venta->total,
+                'fecha_hora' => $venta->fecha_venta ? $venta->fecha_venta->toDateTimeString() : $venta->created_at->toDateTimeString(),
+                'monto_efectivo' => $montoVenta,
                 'moneda' => 'GTQ',
                 'cliente_id' => $venta->cliente_id,
                 'cliente_codigo' => $venta->cliente?->codigo_cliente,
@@ -609,7 +747,7 @@ class CumplimientoService
                 'cliente_telefono' => $venta->cliente_telefono ?: ($venta->cliente?->telefono ?? ''),
                 'sucursal_id' => $venta->sucursal_id,
                 'sucursal_nombre' => $venta->sucursal?->nombre ?? 'Principal',
-                'usuario_nombre' => 'Vendedor',
+                'usuario_nombre' => $venta->vendedor?->name ?? 'Vendedor',
             ]);
         }
 
@@ -621,7 +759,11 @@ class CumplimientoService
      */
     protected function getKycStats(Carbon $fechaInicio, Carbon $fechaFin, ?int $sucursalId): array
     {
-        $clientes = Cliente::query()->where('eliminado', false)->get();
+        $clientesQuery = Cliente::query();
+        if (Schema::hasColumn('clientes', 'eliminado')) {
+            $clientesQuery->where('eliminado', false);
+        }
+        $clientes = $clientesQuery->get();
         $total = $clientes->count();
 
         if ($total === 0) {

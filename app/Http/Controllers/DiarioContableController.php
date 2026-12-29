@@ -7,6 +7,8 @@ use App\Models\Contabilidad\CtbMovimiento;
 use App\Models\Contabilidad\CtbTipoPoliza;
 use App\Models\Moneda;
 use App\Models\Sucursal;
+use App\Services\AuditoriaService;
+use App\Services\Contabilidad\PeriodoContableService;
 use App\Services\ContabilidadAutomaticaService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -19,10 +21,14 @@ use App\Services\PdfDocumentoService;
 class DiarioContableController extends Controller
 {
     protected $contabilidadService;
+    protected PeriodoContableService $periodoService;
 
-    public function __construct(ContabilidadAutomaticaService $contabilidadService)
-    {
+    public function __construct(
+        ContabilidadAutomaticaService $contabilidadService,
+        PeriodoContableService $periodoService
+    ) {
         $this->contabilidadService = $contabilidadService;
+        $this->periodoService = $periodoService;
     }
 
     /**
@@ -33,6 +39,8 @@ class DiarioContableController extends Controller
         $query = CtbDiario::with([
             'tipoPoliza',
             'sucursal',
+            'fuenteFondo',
+            'centroCostoSucursal',
             'usuario',
             'movimientos.cuentaContable'
         ]);
@@ -64,6 +72,14 @@ class DiarioContableController extends Controller
 
         if ($request->filled('sucursal_id')) {
             $query->where('sucursal_id', $request->sucursal_id);
+        }
+
+        if ($request->filled('fuente_fondo_id')) {
+            $query->where('fuente_fondo_id', (int) $request->fuente_fondo_id);
+        }
+
+        if ($request->filled('centro_costo_sucursal_id')) {
+            $query->where('centro_costo_sucursal_id', (int) $request->centro_costo_sucursal_id);
         }
 
         if ($request->filled('busqueda')) {
@@ -152,6 +168,8 @@ class DiarioContableController extends Controller
             'glosa' => 'required|string|max:500',
             'numero_documento' => 'nullable|string|max:50',
             'sucursal_id' => 'nullable|exists:sucursales,id',
+            'fuente_fondo_id' => 'nullable|integer|exists:ctb_fuentes_fondos,id',
+            'centro_costo_sucursal_id' => 'nullable|integer|exists:sucursales,id',
             'movimientos' => 'required|array|min:2',
             'movimientos.*.cuenta_contable_id' => 'required|exists:ctb_nomenclatura,id',
             'movimientos.*.debe' => 'required|numeric|min:0',
@@ -199,6 +217,14 @@ class DiarioContableController extends Controller
             ], 422);
         }
 
+        if ($this->periodoService->estaCerrado($validated['fecha_contabilizacion'], $sucursalId)) {
+            return response()->json([
+                'success' => false,
+                'code' => 'PERIODO_CONTABLE_CERRADO',
+                'message' => 'El período contable seleccionado se encuentra CERRADO. Reabre el mes en Contabilidad → Cierres de Mes antes de registrar partidas.',
+            ], 422);
+        }
+
         try {
             DB::beginTransaction();
 
@@ -217,6 +243,8 @@ class DiarioContableController extends Controller
                 'fecha_documento' => $validated['fecha_contabilizacion'],
                 'fecha_contabilizacion' => $validated['fecha_contabilizacion'],
                 'sucursal_id' => $sucursalId,
+                'fuente_fondo_id' => $validated['fuente_fondo_id'] ?? null,
+                'centro_costo_sucursal_id' => $validated['centro_costo_sucursal_id'] ?? $sucursalId,
                 'usuario_id' => $user?->id ?? 1,
                 'estado' => 'registrado',
                 'editable' => true,
@@ -292,12 +320,30 @@ class DiarioContableController extends Controller
             'glosa' => 'sometimes|required|string|max:500',
             'numero_documento' => 'nullable|string|max:50',
             'sucursal_id' => 'nullable|exists:sucursales,id',
+            'fuente_fondo_id' => 'nullable|integer|exists:ctb_fuentes_fondos,id',
+            'centro_costo_sucursal_id' => 'nullable|integer|exists:sucursales,id',
             'movimientos' => 'sometimes|required|array|min:2',
             'movimientos.*.cuenta_contable_id' => 'required|exists:ctb_nomenclatura,id',
             'movimientos.*.debe' => 'required|numeric|min:0',
             'movimientos.*.haber' => 'required|numeric|min:0',
             'movimientos.*.detalle' => 'nullable|string|max:255',
         ]);
+
+        if ($this->periodoService->estaCerrado($diario->fecha_contabilizacion, $diario->sucursal_id)) {
+            return response()->json([
+                'success' => false,
+                'code' => 'PERIODO_CONTABLE_CERRADO',
+                'message' => 'El período contable original de la partida se encuentra CERRADO.',
+            ], 422);
+        }
+
+        if (!empty($validated['fecha_contabilizacion']) && $this->periodoService->estaCerrado($validated['fecha_contabilizacion'], $validated['sucursal_id'] ?? $diario->sucursal_id)) {
+            return response()->json([
+                'success' => false,
+                'code' => 'PERIODO_CONTABLE_CERRADO',
+                'message' => 'El nuevo período contable seleccionado se encuentra CERRADO.',
+            ], 422);
+        }
 
         try {
             DB::beginTransaction();
@@ -338,14 +384,23 @@ class DiarioContableController extends Controller
             }
 
             // Actualizar encabezado
-            $diario->update(array_filter([
+            $updates = array_filter([
                 'tipo_poliza_id' => $validated['tipo_poliza_id'] ?? null,
                 'fecha_contabilizacion' => $validated['fecha_contabilizacion'] ?? null,
                 'fecha_documento' => $validated['fecha_contabilizacion'] ?? null,
                 'glosa' => $validated['glosa'] ?? null,
                 'numero_documento' => $validated['numero_documento'] ?? null,
                 'sucursal_id' => $validated['sucursal_id'] ?? null,
-            ]));
+            ], fn ($v) => $v !== null);
+
+            if (array_key_exists('fuente_fondo_id', $validated)) {
+                $updates['fuente_fondo_id'] = $validated['fuente_fondo_id'];
+            }
+            if (array_key_exists('centro_costo_sucursal_id', $validated)) {
+                $updates['centro_costo_sucursal_id'] = $validated['centro_costo_sucursal_id'];
+            }
+
+            $diario->update($updates);
 
             DB::commit();
 
@@ -388,6 +443,14 @@ class DiarioContableController extends Controller
 
         $diario = CtbDiario::findOrFail($id);
 
+        if ($this->periodoService->estaCerrado($diario->fecha_contabilizacion, $diario->sucursal_id)) {
+            return response()->json([
+                'success' => false,
+                'code' => 'PERIODO_CONTABLE_CERRADO',
+                'message' => 'No se puede eliminar una partida perteneciente a un período contable CERRADO.',
+            ], 422);
+        }
+
         try {
             DB::beginTransaction();
 
@@ -395,6 +458,8 @@ class DiarioContableController extends Controller
             $diario->delete();
 
             DB::commit();
+
+            AuditoriaService::log('contabilidad', 'eliminar_partida', 'ctb_diario', (string) $id, $diario->toArray(), null, "Partida {$diario->numero_comprobante} eliminada");
 
             return response()->json([
                 'success' => true,
@@ -429,6 +494,15 @@ class DiarioContableController extends Controller
             'motivo' => 'required|string|min:5',
         ]);
 
+        $diario = CtbDiario::find($id);
+        if ($diario && $this->periodoService->estaCerrado($diario->fecha_contabilizacion, $diario->sucursal_id)) {
+            return response()->json([
+                'success' => false,
+                'code' => 'PERIODO_CONTABLE_CERRADO',
+                'message' => 'No se puede anular una partida perteneciente a un período contable CERRADO.',
+            ], 422);
+        }
+
         $exito = $this->contabilidadService->anularAsiento(
             $id,
             $validated['motivo'],
@@ -441,6 +515,8 @@ class DiarioContableController extends Controller
                 'message' => 'No se pudo anular la partida contable',
             ], 422);
         }
+
+        AuditoriaService::log('contabilidad', 'anular_partida', 'ctb_diario', (string) $id, null, ['motivo' => $validated['motivo']], "Partida #{$id} anulada");
 
         return response()->json([
             'success' => true,

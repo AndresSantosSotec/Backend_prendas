@@ -92,4 +92,79 @@ class DepreciacionService
             'tipo_resultado' => $resultado > 0 ? 'UTILIDAD' : ($resultado < 0 ? 'PERDIDA' : 'NEUTRO'),
         ];
     }
+
+    /**
+     * Retorna los meses incluidos en un bloque de depreciación.
+     *
+     * @return array<int, int>
+     */
+    public function mesesDelBloque(int $mes, string $bloque = 'mensual'): array
+    {
+        return match (strtolower($bloque)) {
+            'trimestral' => range(((int) floor(($mes - 1) / 3) * 3) + 1, ((int) floor(($mes - 1) / 3) * 3) + 3),
+            'semestral' => $mes <= 6 ? range(1, 6) : range(7, 12),
+            'anual' => range(1, 12),
+            default => [$mes],
+        };
+    }
+
+    /**
+     * Proyección anual de depreciación hasta 50 años (respetando bisiestos 365/366, pro-rata y tope residual).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function proyectar50Anios(
+        float $costoAdquisicion,
+        float $valorResidual,
+        float $porcentajeAnual,
+        float $depreciacionAcumuladaInicial,
+        Carbon|string $fechaAdquisicion,
+        int $anioInicio
+    ): array {
+        $baseDepreciable = round(max(0.0, $costoAdquisicion - $valorResidual), 2);
+        $acumulada = round($depreciacionAcumuladaInicial, 2);
+        $proyeccion = [];
+
+        for ($i = 0; $i < 50; $i++) {
+            $anio = $anioInicio + $i;
+            $depAnual = 0.0;
+            $diasAnio = Carbon::create($anio, 1, 1)->isLeapYear() ? 366 : 365;
+            $diasEfectivos = 0;
+
+            for ($m = 1; $m <= 12; $m++) {
+                $calc = $this->calcularPeriodo(
+                    $costoAdquisicion,
+                    $valorResidual,
+                    $porcentajeAnual,
+                    $acumulada,
+                    $fechaAdquisicion,
+                    $anio,
+                    $m
+                );
+                $depAnual = round($depAnual + $calc['monto_depreciacion'], 2);
+                $diasEfectivos += $calc['dias_periodo'];
+                $acumulada = $calc['depreciacion_acumulada'];
+            }
+
+            $valorLibros = round($costoAdquisicion - $acumulada, 2);
+            $proyeccion[] = [
+                'anio' => $anio,
+                'dias_anio' => $diasAnio,
+                'dias_efectivos' => $diasEfectivos,
+                'depreciacion_anual' => $depAnual,
+                'depreciacion_acumulada' => $acumulada,
+                'valor_en_libros' => $valorLibros,
+                'completado' => $baseDepreciable <= 0 || $acumulada >= $baseDepreciable,
+            ];
+
+            if ($baseDepreciable > 0 && $acumulada >= $baseDepreciable) {
+                break;
+            }
+            if ($porcentajeAnual <= 0) {
+                break;
+            }
+        }
+
+        return $proyeccion;
+    }
 }

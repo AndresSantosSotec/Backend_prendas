@@ -224,7 +224,7 @@ class ReporteEmpenosController extends Controller
         $hoy = Carbon::now()->startOfDay();
 
         $query = CreditoPrendario::with(['cliente', 'sucursal', 'prendas.categoriaProducto'])
-            ->whereIn('estado', ['vigente', 'vencido', 'en_mora'])
+            ->carteraActiva()
             ->whereNotNull('fecha_vencimiento')
             ->whereDate('fecha_vencimiento', '<', $hoy->toDateString());
 

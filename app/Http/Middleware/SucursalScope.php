@@ -27,23 +27,28 @@ class SucursalScope
             return $next($request);
         }
 
-        // Superadmin puede ver todo y cambiar de sucursal
-        if ($user->rol === 'superadmin') {
-            // Si el superadmin tiene una sucursal activa en la sesión, la usa
+        $rolesGlobales = ['superadmin', 'administrador', 'admin', 'gerente', 'auditor', 'contador'];
+        $rol = strtolower((string) ($user->rol ?? $user->role ?? ''));
+
+        // Roles con visibilidad global pueden cambiar de sucursal o ver todas
+        if (in_array($rol, $rolesGlobales, true)) {
             $sucursalActiva = $request->header('X-Sucursal-Activa') ?? $user->sucursal_id;
 
             if ($sucursalActiva) {
-                // Aplicar scope global para la sucursal seleccionada
                 $this->applySucursalScope($sucursalActiva, $user);
             }
-            // Si no hay sucursal activa, el superadmin ve todo (no se aplica scope)
         } else {
-            // Usuarios normales: solo si tienen sucursal_id se aplica el scope
-            // Si sucursal_id es null, pueden ver todas las sucursales
+            // Política fail-closed: un usuario operativo sin sucursal asignada NO recibe acceso global
             if ($user->sucursal_id) {
                 $this->applySucursalScope($user->sucursal_id, $user);
+            } else {
+                request()->merge(['_sucursal_scope' => -1]);
+                $user->_sucursal_activa = -1;
+                Log::warning('Usuario operativo sin sucursal_id restringido (fail-closed)', [
+                    'user_id' => $user->id,
+                    'user_rol' => $user->rol,
+                ]);
             }
-            // Si no tienen sucursal_id asignada, ven todo (no se aplica scope)
         }
 
         return $next($request);
@@ -60,7 +65,7 @@ class SucursalScope
         // Guardar en el usuario actual para acceso rápido
         $user->_sucursal_activa = $sucursalId;
 
-        Log::info('Scope de sucursal aplicado', [
+        Log::debug('Scope de sucursal aplicado', [
             'user_id' => $user->id,
             'user_rol' => $user->rol,
             'sucursal_id' => $sucursalId

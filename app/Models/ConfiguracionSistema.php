@@ -94,4 +94,20 @@ class ConfiguracionSistema extends Model
     {
         static::establecer('cash_vault_integration_enabled', $activa, 'boolean');
     }
+
+    /**
+     * Verifica si la verificación biométrica / huella digital está habilitada.
+     */
+    public static function biometriaHabilitada(): bool
+    {
+        return (bool) static::obtener('biometria_habilitada', false);
+    }
+
+    /**
+     * Activa o desactiva la verificación biométrica.
+     */
+    public static function setBiometriaHabilitada(bool $activa): void
+    {
+        static::establecer('biometria_habilitada', $activa, 'boolean');
+    }
 }

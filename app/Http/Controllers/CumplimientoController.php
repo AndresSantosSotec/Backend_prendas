@@ -189,6 +189,8 @@ class CumplimientoController extends Controller
                 'estado_expediente',
                 'buscar',
                 'sucursal_id',
+                'page',
+                'per_page',
             ]);
 
             $reporte = $this->cumplimientoService->getReporteKycClientes($filtros);

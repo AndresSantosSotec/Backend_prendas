@@ -46,7 +46,10 @@ class ContabilidadController extends Controller
             $query->where('estado', true);
         }
 
-        if ($request->filled('con_movimientos') && $request->con_movimientos === 'true') {
+        $soloDetalle = $request->boolean('acepta_movimientos')
+            || $request->boolean('solo_detalle')
+            || ($request->filled('con_movimientos') && in_array((string) $request->con_movimientos, ['true', '1'], true));
+        if ($soloDetalle) {
             $query->where('acepta_movimientos', true);
         }
 

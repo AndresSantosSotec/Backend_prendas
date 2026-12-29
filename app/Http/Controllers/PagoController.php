@@ -82,6 +82,23 @@ class PagoController extends Controller
 
             $movimiento = $this->pagoService->ejecutarPago($data);
 
+            if (((float) ($data['porcentaje_descuento'] ?? 0)) > 0 || ((float) ($data['monto_descuento'] ?? 0)) > 0) {
+                try {
+                    $creditoNotif = CreditoPrendario::find($id);
+                    app(\App\Services\NotificacionService::class)->notificar([
+                        'sucursal_id' => $creditoNotif?->sucursal_id,
+                        'rol_destino' => 'administrador',
+                        'tipo' => 'DESCUENTO',
+                        'titulo' => "Descuento aplicado en pago (#{$creditoNotif?->numero_credito})",
+                        'mensaje' => "Porcentaje: " . ((float) ($data['porcentaje_descuento'] ?? 0)) . "% | Monto: Q" . number_format((float) ($data['monto_descuento'] ?? 0), 2) . ". Motivo: " . ($data['descuento_motivo'] ?? 'No especificado'),
+                        'modulo' => 'creditos',
+                        'referencia_id' => (int) $id,
+                        'prioridad' => 'alta',
+                    ]);
+                } catch (\Throwable) {
+                }
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => 'Pago procesado exitosamente',

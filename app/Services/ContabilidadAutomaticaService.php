@@ -748,7 +748,21 @@ class ContabilidadAutomaticaService
         ];
 
         $codigo = $mapaTiposPoliza[$tipoOperacion] ?? 'PD';
+        $nombresEstandar = [
+            'PI' => 'Póliza de Ingresos',
+            'PE' => 'Póliza de Egresos',
+            'PD' => 'Póliza de Diario',
+            'PC' => 'Póliza de Cheques',
+            'PT' => 'Póliza de Transferencias',
+        ];
         $tipo = CtbTipoPoliza::where('codigo', $codigo)->first();
+
+        if (!$tipo && isset($nombresEstandar[$codigo])) {
+            $tipo = CtbTipoPoliza::firstOrCreate(
+                ['codigo' => $codigo],
+                ['nombre' => $nombresEstandar[$codigo], 'activo' => true, 'requiere_aprobacion' => false]
+            );
+        }
 
         return $tipo ? $tipo->id : (CtbTipoPoliza::first()?->id ?? 1);
     }

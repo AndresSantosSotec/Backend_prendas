@@ -2,56 +2,84 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\ActivosFijos\EjecutarDepreciacionRequest;
+use App\Http\Requests\ActivosFijos\GuardarActivoFijoRequest;
+use App\Http\Requests\ActivosFijos\GuardarCategoriaAfRequest;
+use App\Http\Requests\ActivosFijos\RegistrarMovimientoAfRequest;
+use App\Models\ActivosFijos\AfActivo;
+use App\Models\ActivosFijos\AfMovimiento;
+use App\Models\TbDoc;
+use App\Services\ActivosFijos\ActivoFijoService;
 use App\Services\ActivosFijos\DepreciacionService;
-use App\Services\Contabilidad\PeriodoContableService;
 use Barryvdh\DomPDF\Facade\Pdf;
-use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use InvalidArgumentException;
+use RuntimeException;
 
 class ActivoFijoController extends BaseReporteController
 {
     public function __construct(
-        private readonly DepreciacionService $depService,
-        private readonly PeriodoContableService $periodoService
+        private readonly ActivoFijoService $afService,
+        private readonly DepreciacionService $depService
     ) {
     }
 
     // ==================== CATEGORÍAS FISCALES GT ====================
 
-    public function listarCategorias(): JsonResponse
+    public function listarCategorias(Request $request): JsonResponse
     {
-        $cats = DB::table('af_categorias')->where('activo', true)->orderBy('nombre')->get();
-        if ($cats->isEmpty()) {
-            // Semilla fiscal Decreto 10-2012 Art. 27 Guatemala si aún está vacía
-            $defaults = [
-                ['nombre' => 'Edificios e Instalaciones', 'prefijo' => 'AF-EDI', 'porcentaje_depreciacion_anual' => 5.00],
-                ['nombre' => 'Mobiliario, Equipo y Vitrinas', 'prefijo' => 'AF-MOB', 'porcentaje_depreciacion_anual' => 20.00],
-                ['nombre' => 'Maquinaria, Bóvedas y Vehículos', 'prefijo' => 'AF-MAQ', 'porcentaje_depreciacion_anual' => 20.00],
-                ['nombre' => 'Herramientas y Básculas', 'prefijo' => 'AF-HER', 'porcentaje_depreciacion_anual' => 25.00],
-                ['nombre' => 'Equipo de Cómputo y CCTV', 'prefijo' => 'AF-COM', 'porcentaje_depreciacion_anual' => 33.33],
-                ['nombre' => 'Terrenos (No Depreciable)', 'prefijo' => 'AF-TER', 'porcentaje_depreciacion_anual' => 0.00],
-            ];
-            foreach ($defaults as $d) {
-                DB::table('af_categorias')->insert(array_merge($d, ['activo' => true, 'created_at' => now(), 'updated_at' => now()]));
-            }
-            $cats = DB::table('af_categorias')->where('activo', true)->orderBy('nombre')->get();
+        return response()->json([
+            'success' => true,
+            'data' => $this->afService->listarCategorias($request->boolean('todas')),
+        ]);
+    }
+
+    public function guardarCategoria(GuardarCategoriaAfRequest $request): JsonResponse
+    {
+        try {
+            $cat = $this->afService->guardarCategoria($request->validated());
+            return response()->json(['success' => true, 'data' => $cat, 'message' => 'Categoría fiscal registrada.'], 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
-        return response()->json(['success' => true, 'data' => $cats]);
+    }
+
+    public function actualizarCategoria(GuardarCategoriaAfRequest $request, int $id): JsonResponse
+    {
+        try {
+            $cat = $this->afService->actualizarCategoria($id, $request->validated());
+            return response()->json(['success' => true, 'data' => $cat, 'message' => 'Categoría fiscal actualizada.']);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
     }
 
     // ==================== BANDEJA DE BIENES DEPRECIABLES PENDIENTES ====================
 
-    public function listarBandejaPendientes(): JsonResponse
+    public function listarBandejaPendientes(Request $request): JsonResponse
     {
-        $items = DB::table('af_bandeja_pendientes')
-            ->where('estado', 'PENDIENTE')
-            ->orderByDesc('fecha_adquisicion')
-            ->get();
+        $sucursalId = $this->resolverSucursalPermitida($request);
+        $items = $this->afService->listarBandejaPendientes($sucursalId);
 
-        return response()->json(['success' => true, 'data' => $items, 'total_pendientes' => $items->count()]);
+        return response()->json([
+            'success' => true,
+            'data' => $items,
+            'total_pendientes' => $items->count(),
+        ]);
+    }
+
+    public function descartarPendiente(Request $request, int $id): JsonResponse
+    {
+        $data = $request->validate(['motivo' => 'required|string|min:4|max:255']);
+        try {
+            $item = $this->afService->descartarPendiente($id, $data['motivo'], Auth::id());
+            return response()->json(['success' => true, 'data' => $item, 'message' => 'Registro descartado de la bandeja.']);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
     }
 
     // ==================== MAESTRO DE ACTIVOS FIJOS ====================
@@ -59,275 +87,224 @@ class ActivoFijoController extends BaseReporteController
     public function listarActivos(Request $request): JsonResponse
     {
         $sucursalId = $this->resolverSucursalPermitida($request);
-        $items = DB::table('af_activos')
+        $estado = $request->input('estado');
+
+        $items = AfActivo::query()
             ->join('af_categorias', 'af_categorias.id', '=', 'af_activos.af_categoria_id')
-            ->select('af_activos.*', 'af_categorias.nombre as categoria_nombre', 'af_categorias.porcentaje_depreciacion_anual')
+            ->leftJoin('sucursales', 'sucursales.id', '=', 'af_activos.sucursal_id')
+            ->leftJoin('proveedores', 'proveedores.id', '=', 'af_activos.proveedor_id')
+            ->select(
+                'af_activos.*',
+                'af_categorias.nombre as categoria_nombre',
+                'af_categorias.porcentaje_depreciacion_anual',
+                'sucursales.nombre as sucursal_nombre',
+                'proveedores.razon_social as proveedor_nombre'
+            )
             ->when($sucursalId, fn ($q) => $q->where('af_activos.sucursal_id', $sucursalId))
+            ->when($estado && $estado !== 'todos', fn ($q) => $q->where('af_activos.estado', $estado))
             ->orderByDesc('af_activos.id')
             ->get();
 
         return response()->json(['success' => true, 'data' => $items]);
     }
 
-    public function guardarActivo(Request $request): JsonResponse
+    public function guardarActivo(GuardarActivoFijoRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'af_categoria_id' => 'required|integer|exists:af_categorias,id',
-            'nombre' => 'required|string|max:180',
-            'descripcion' => 'nullable|string|max:255',
-            'marca' => 'nullable|string|max:80',
-            'modelo' => 'nullable|string|max:80',
-            'serie' => 'nullable|string|max:100',
-            'ubicacion' => 'nullable|string|max:140',
-            'responsable_nombre' => 'nullable|string|max:160',
-            'sucursal_id' => 'nullable|integer',
-            'proveedor_id' => 'nullable|integer',
-            'fecha_adquisicion' => 'required|date',
-            'costo_adquisicion' => 'required|numeric|min:0.01',
-            'valor_residual' => 'nullable|numeric|min:0',
-            'bandeja_pendiente_id' => 'nullable|integer',
-        ]);
+        try {
+            $sucursalId = $this->resolverSucursalPermitida($request) ?? Auth::user()?->sucursal_id;
+            $activo = $this->afService->crearActivo($request->validated(), $request->file('foto'), $sucursalId);
 
-        $cat = DB::table('af_categorias')->find($data['af_categoria_id']);
-        $seq = DB::table('af_activos')->where('af_categoria_id', $cat->id)->count() + 1;
-        $codigo = ($cat->prefijo ?: 'AF') . '-' . str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
-        $costo = round((float) $data['costo_adquisicion'], 2);
+            return response()->json([
+                'success' => true,
+                'id' => $activo->id,
+                'codigo_inventario' => $activo->codigo_inventario,
+                'data' => $activo,
+                'message' => 'Activo fijo registrado correctamente.',
+            ], 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
 
-        $id = DB::transaction(function () use ($data, $codigo, $costo) {
-            $afId = DB::table('af_activos')->insertGetId([
-                'codigo_inventario' => $codigo,
-                'af_categoria_id' => $data['af_categoria_id'],
-                'sucursal_id' => $data['sucursal_id'] ?? Auth::user()?->sucursal_id,
-                'proveedor_id' => $data['proveedor_id'] ?? null,
-                'nombre' => $data['nombre'],
-                'descripcion' => $data['descripcion'] ?? null,
-                'marca' => $data['marca'] ?? null,
-                'modelo' => $data['modelo'] ?? null,
-                'serie' => $data['serie'] ?? null,
-                'ubicacion' => $data['ubicacion'] ?? null,
-                'responsable_nombre' => $data['responsable_nombre'] ?? null,
-                'fecha_adquisicion' => $data['fecha_adquisicion'],
-                'costo_adquisicion' => $costo,
-                'valor_residual' => round((float) ($data['valor_residual'] ?? 0), 2),
-                'depreciacion_acumulada' => 0.00,
-                'valor_en_libros' => $costo,
-                'estado' => 'ACTIVO',
-                'created_at' => now(),
-                'updated_at' => now(),
+    public function actualizarActivo(GuardarActivoFijoRequest $request, int $id): JsonResponse
+    {
+        try {
+            $activo = $this->afService->actualizarActivo($id, $request->validated(), $request->file('foto'));
+            return response()->json([
+                'success' => true,
+                'data' => $activo,
+                'message' => 'Activo fijo actualizado.',
             ]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
 
-            if (!empty($data['bandeja_pendiente_id'])) {
-                DB::table('af_bandeja_pendientes')
-                    ->where('id', $data['bandeja_pendiente_id'])
-                    ->update(['estado' => 'CAPITALIZADO', 'activo_fijo_id' => $afId, 'updated_at' => now()]);
-            }
+    public function plantillaExcel(Request $request)
+    {
+        $headers = ['categoria', 'nombre', 'descripcion', 'marca', 'modelo', 'serie', 'ubicacion', 'responsable', 'fecha_adquisicion', 'costo_adquisicion', 'valor_residual'];
+        $rows = [
+            ['AF-COM', 'Laptop Gerencia', 'Equipo portátil', 'Dell', 'Latitude 5440', 'SN-001', 'Oficina Central', 'Juan Pérez', now()->toDateString(), 8500.00, 500.00],
+        ];
 
-            return $afId;
-        });
+        return $this->descargarExcelInstitucional(
+            $request,
+            'Plantilla AF',
+            'PLANTILLA DE CARGA MASIVA DE ACTIVOS FIJOS',
+            'Use prefijo de categoría (AF-EDI, AF-MOB, AF-MAQ, AF-HER, AF-COM, AF-TER) y fecha YYYY-MM-DD',
+            [],
+            $headers,
+            $rows,
+            [],
+            'plantilla-activos-fijos.xlsx',
+            moneyCols: [9, 10],
+            percentCols: [],
+            textCols: [0, 5, 8]
+        );
+    }
 
-        return response()->json(['success' => true, 'id' => $id, 'codigo_inventario' => $codigo, 'message' => 'Activo fijo registrado.'], 201);
+    public function importarExcel(Request $request): JsonResponse
+    {
+        $request->validate(['archivo' => 'required|file|max:5120']);
+        try {
+            $sucursalId = $this->resolverSucursalPermitida($request) ?? Auth::user()?->sucursal_id;
+            $res = $this->afService->importarExcel($request->file('archivo'), $sucursalId);
+
+            return response()->json([
+                'success' => true,
+                'data' => $res,
+                'message' => "Se importaron {$res['creados']} activo(s) fijo(s).",
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
     }
 
     // ==================== 6 MOVIMIENTOS DE CICLO DE VIDA ====================
 
-    public function registrarMovimiento(Request $request, int $id): JsonResponse
+    public function listarMovimientos(Request $request): JsonResponse
     {
-        $data = $request->validate([
-            'tipo' => 'required|in:traslado_sucursal,cambio_responsable,mantenimiento,retorno_mantenimiento,mejora,baja',
-            'fecha' => 'required|date',
-            'valor_nuevo' => 'nullable|string|max:180',
-            'monto' => 'nullable|numeric|min:0',
-            'observaciones' => 'nullable|string|max:255',
-        ]);
-
-        $activo = DB::table('af_activos')->find($id);
-        if (!$activo || $activo->estado === 'BAJA') {
-            return response()->json(['success' => false, 'message' => 'Activo no disponible o ya dado de baja.'], 422);
-        }
-
-        $this->periodoService->asegurarPeriodoAbierto($data['fecha'], $activo->sucursal_id);
-
-        DB::transaction(function () use ($activo, $data) {
-            $updates = ['updated_at' => now()];
-            $valorAnt = null;
-
-            switch ($data['tipo']) {
-                case 'cambio_responsable':
-                    $valorAnt = $activo->responsable_nombre;
-                    $updates['responsable_nombre'] = $data['valor_nuevo'];
-                    break;
-                case 'traslado_sucursal':
-                    $valorAnt = (string) $activo->sucursal_id;
-                    $updates['sucursal_id'] = is_numeric($data['valor_nuevo']) ? (int) $data['valor_nuevo'] : $activo->sucursal_id;
-                    break;
-                case 'mantenimiento':
-                    $valorAnt = $activo->estado;
-                    $updates['estado'] = 'MANTENIMIENTO';
-                    break;
-                case 'retorno_mantenimiento':
-                    $valorAnt = $activo->estado;
-                    $updates['estado'] = 'ACTIVO';
-                    break;
-                case 'mejora':
-                    $mejora = round((float) ($data['monto'] ?? 0), 2);
-                    $valorAnt = (string) $activo->costo_adquisicion;
-                    $updates['costo_adquisicion'] = round((float) $activo->costo_adquisicion + $mejora, 2);
-                    $updates['valor_en_libros'] = round((float) $activo->valor_en_libros + $mejora, 2);
-                    break;
-                case 'baja':
-                    $valorAnt = $activo->estado;
-                    $updates['estado'] = 'BAJA';
-                    $updates['fecha_baja'] = $data['fecha'];
-                    $updates['motivo_baja'] = $data['observaciones'] ?? 'Baja de activo';
-                    $updates['valor_venta_baja'] = round((float) ($data['monto'] ?? 0), 2);
-                    break;
-            }
-
-            DB::table('af_activos')->where('id', $activo->id)->update($updates);
-            DB::table('af_movimientos')->insert([
-                'activo_fijo_id' => $activo->id,
-                'tipo' => $data['tipo'],
-                'fecha' => $data['fecha'],
-                'valor_anterior' => $valorAnt,
-                'valor_nuevo' => $data['valor_nuevo'] ?? ($updates['estado'] ?? null),
-                'monto' => round((float) ($data['monto'] ?? 0), 2),
-                'observaciones' => $data['observaciones'] ?? null,
-                'usuario_id' => Auth::id(),
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        });
-
-        return response()->json(['success' => true, 'message' => 'Movimiento de activo fijo registrado.']);
-    }
-
-    // ==================== MOTOR DE DEPRECIACIÓN MENSUAL (VISTA PREVIA + EJECUCIÓN) ====================
-
-    public function ejecutarDepreciacion(Request $request): JsonResponse
-    {
-        $data = $request->validate([
-            'anio' => 'required|integer|min:2020|max:2100',
-            'mes' => 'required|integer|min:1|max:12',
-            'solo_vista_previa' => 'nullable|boolean',
-        ]);
-
-        $soloPreview = (bool) ($data['solo_vista_previa'] ?? false);
-        $fechaCorte = Carbon::create($data['anio'], $data['mes'], 1)->endOfMonth();
-        if (!$soloPreview) {
-            $this->periodoService->asegurarPeriodoAbierto($fechaCorte);
-        }
-
-        $activos = DB::table('af_activos')
-            ->join('af_categorias', 'af_categorias.id', '=', 'af_activos.af_categoria_id')
-            ->select('af_activos.*', 'af_categorias.nombre as categoria_nombre', 'af_categorias.porcentaje_depreciacion_anual')
-            ->whereIn('af_activos.estado', ['ACTIVO', 'MANTENIMIENTO'])
+        $sucursalId = $this->resolverSucursalPermitida($request);
+        $items = AfMovimiento::query()
+            ->join('af_activos', 'af_activos.id', '=', 'af_movimientos.activo_fijo_id')
+            ->leftJoin('ctb_diario', 'ctb_diario.id', '=', 'af_movimientos.diario_id')
+            ->select(
+                'af_movimientos.*',
+                'af_activos.codigo_inventario',
+                'af_activos.nombre as activo_nombre',
+                'ctb_diario.numero_comprobante as poliza_numero'
+            )
+            ->when($sucursalId, fn ($q) => $q->where('af_activos.sucursal_id', $sucursalId))
+            ->orderByDesc('af_movimientos.fecha')
+            ->orderByDesc('af_movimientos.id')
+            ->limit(250)
             ->get();
 
-        $detalle = [];
-        $totalMes = 0.0;
+        return response()->json(['success' => true, 'data' => $items]);
+    }
 
-        foreach ($activos as $a) {
-            $yaCorrida = DB::table('af_depreciaciones')
-                ->where('activo_fijo_id', $a->id)
-                ->where('anio', $data['anio'])
-                ->where('mes', $data['mes'])
-                ->exists();
-            if ($yaCorrida) {
-                continue;
-            }
+    public function registrarMovimiento(RegistrarMovimientoAfRequest $request, int $id): JsonResponse
+    {
+        try {
+            $mov = $this->afService->registrarMovimiento($id, $request->validated(), Auth::id());
+            return response()->json([
+                'success' => true,
+                'data' => $mov,
+                'message' => 'Movimiento de activo fijo registrado y contabilizado.',
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (RuntimeException $e) {
+            return response()->json($this->formatoErrorPeriodo($e), 422);
+        }
+    }
 
-            $calc = $this->depService->calcularPeriodo(
-                (float) $a->costo_adquisicion,
-                (float) $a->valor_residual,
-                (float) $a->porcentaje_depreciacion_anual,
-                (float) $a->depreciacion_acumulada,
-                $a->fecha_adquisicion,
-                $data['anio'],
-                $data['mes']
+    // ==================== DEPRECIACIÓN POR BLOQUES & PROYECCIÓN 50 AÑOS ====================
+
+    public function ejecutarDepreciacion(EjecutarDepreciacionRequest $request): JsonResponse
+    {
+        try {
+            $d = $request->validated();
+            $res = $this->afService->ejecutarDepreciacion(
+                (int) $d['anio'],
+                (int) $d['mes'],
+                $d['bloque'] ?? 'mensual',
+                (bool) ($d['solo_vista_previa'] ?? false),
+                Auth::id()
             );
 
-            if ($calc['monto_depreciacion'] <= 0) {
-                continue;
-            }
-
-            $totalMes = round($totalMes + $calc['monto_depreciacion'], 2);
-            $detalle[] = array_merge([
-                'activo_fijo_id' => $a->id,
-                'codigo_inventario' => $a->codigo_inventario,
-                'nombre' => $a->nombre,
-                'categoria' => $a->categoria_nombre,
-            ], $calc);
+            return response()->json(array_merge(['success' => true], $res));
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (RuntimeException $e) {
+            return response()->json($this->formatoErrorPeriodo($e), 422);
         }
+    }
 
-        if (!$soloPreview && !empty($detalle)) {
-            DB::transaction(function () use ($detalle, $data) {
-                foreach ($detalle as $d) {
-                    DB::table('af_depreciaciones')->insert([
-                        'activo_fijo_id' => $d['activo_fijo_id'],
-                        'anio' => $data['anio'],
-                        'mes' => $data['mes'],
-                        'dias_periodo' => $d['dias_periodo'],
-                        'dias_anio' => $d['dias_anio'],
-                        'base_depreciable' => $d['base_depreciable'],
-                        'monto_depreciacion' => $d['monto_depreciacion'],
-                        'depreciacion_acumulada' => $d['depreciacion_acumulada'],
-                        'valor_en_libros' => $d['valor_en_libros'],
-                        'usuario_id' => Auth::id(),
-                        'created_at' => now(),
-                        'updated_at' => now(),
-                    ]);
-
-                    DB::table('af_activos')->where('id', $d['activo_fijo_id'])->update([
-                        'depreciacion_acumulada' => $d['depreciacion_acumulada'],
-                        'valor_en_libros' => $d['valor_en_libros'],
-                        'updated_at' => now(),
-                    ]);
-                }
-            });
-        }
+    public function proyeccion50(int $id): JsonResponse
+    {
+        $activo = AfActivo::with('categoria')->findOrFail($id);
+        $anios = $this->depService->proyectar50Anios(
+            (float) $activo->costo_adquisicion,
+            (float) $activo->valor_residual,
+            (float) ($activo->categoria?->porcentaje_depreciacion_anual ?? 0),
+            (float) $activo->depreciacion_acumulada,
+            $activo->fecha_adquisicion,
+            now()->year
+        );
 
         return response()->json([
             'success' => true,
-            'solo_vista_previa' => $soloPreview,
-            'total_depreciacion' => $totalMes,
-            'activos_procesados' => count($detalle),
-            'data' => $detalle,
+            'activo' => [
+                'id' => $activo->id,
+                'codigo_inventario' => $activo->codigo_inventario,
+                'nombre' => $activo->nombre,
+                'costo_adquisicion' => (float) $activo->costo_adquisicion,
+                'valor_residual' => (float) $activo->valor_residual,
+                'porcentaje_anual' => (float) ($activo->categoria?->porcentaje_depreciacion_anual ?? 0),
+            ],
+            'data' => $anios,
         ]);
     }
 
-    // ==================== TARJETA DE RESPONSABILIDAD PDF ====================
+    // ==================== 14° REPORTE: TARJETA DE RESPONSABILIDAD PDF (tb_docs) ====================
 
     public function tarjetaResponsabilidadPdf(Request $request, int $id)
     {
-        $a = DB::table('af_activos')
-            ->join('af_categorias', 'af_categorias.id', '=', 'af_activos.af_categoria_id')
-            ->select('af_activos.*', 'af_categorias.nombre as categoria_nombre')
-            ->where('af_activos.id', $id)
-            ->first();
-        abort_if(!$a, 404, 'Activo fijo no encontrado');
+        $activo = AfActivo::with(['categoria', 'proveedor', 'sucursal'])->findOrFail($id);
+        $ctx = $this->obtenerContextoInstitucional($activo->sucursal_id);
+        $doc = TbDoc::obtenerPlantilla('tarjeta_responsabilidad_af', $activo->sucursal_id);
 
-        $ctx = $this->obtenerContextoInstitucional($a->sucursal_id);
-        $html = '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><style>'
-            . '@page{margin:18mm 16mm;}body{font-family:DejaVu Sans,sans-serif;font-size:10px;color:#0f172a;}'
-            . 'h1{font-size:14px;text-align:center;color:#1e3a8a;margin:0;} .sub{text-align:center;font-size:9px;color:#475569;margin-bottom:16px;}'
-            . 'table{width:100%;border-collapse:collapse;margin:10px 0;} td{border:1px solid #cbd5e1;padding:6px;font-size:9.5px;}'
-            . '.firmas{margin-top:46px;} .firmas td{border:none;text-align:center;padding:28px 18px 0;} .l{border-top:1px solid #334155;padding-top:4px;font-size:9px;}'
-            . '</style></head><body>'
-            . '<h1>' . e($ctx['empresa']) . '</h1>'
-            . '<div class="sub">TARJETA DE RESPONSABILIDAD DE ACTIVO FIJO | ' . e($ctx['sucursal']) . '</div>'
-            . '<table>'
-            . '<tr><td><strong>Código Inventario:</strong> ' . e($a->codigo_inventario) . '</td><td><strong>Categoría:</strong> ' . e($a->categoria_nombre) . '</td></tr>'
-            . '<tr><td colspan="2"><strong>Activo:</strong> ' . e($a->nombre) . '</td></tr>'
-            . '<tr><td><strong>Marca / Modelo:</strong> ' . e(trim(($a->marca ?: '') . ' ' . ($a->modelo ?: '')) ?: '—') . '</td><td><strong>Serie:</strong> ' . e($a->serie ?: '—') . '</td></tr>'
-            . '<tr><td><strong>Ubicación:</strong> ' . e($a->ubicacion ?: '—') . '</td><td><strong>Fecha Adquisición:</strong> ' . Carbon::parse($a->fecha_adquisicion)->format('d/m/Y') . '</td></tr>'
-            . '<tr><td><strong>Costo Adquisición:</strong> Q ' . number_format((float) $a->costo_adquisicion, 2) . '</td><td><strong>Valor en Libros:</strong> Q ' . number_format((float) $a->valor_en_libros, 2) . '</td></tr>'
-            . '<tr><td colspan="2"><strong>Responsable Asignado:</strong> ' . e($a->responsable_nombre ?: 'Sin asignar') . '</td></tr>'
-            . '</table>'
-            . '<p style="font-size:9px;">El colaborador abajo firmante recibe bajo su guarda y responsabilidad el bien institucional descrito, comprometiéndose a su buen uso, custodia y devolución al ser requerido.</p>'
-            . '<table class="firmas"><tr><td><div class="l">Responsable Asignado<br>' . e($a->responsable_nombre ?: '') . '</div></td><td><div class="l">Administración / Inventarios<br>' . e($ctx['usuario']) . '</div></td></tr></table>'
-            . '</body></html>';
+        $fotoDataUri = null;
+        if ($activo->foto_path && Storage::disk('public')->exists($activo->foto_path)) {
+            $bytes = Storage::disk('public')->get($activo->foto_path);
+            $ext = strtolower(pathinfo($activo->foto_path, PATHINFO_EXTENSION));
+            $mime = match ($ext) {
+                'jpg', 'jpeg' => 'image/jpeg',
+                'webp' => 'image/webp',
+                default => 'image/png',
+            };
+            $fotoDataUri = 'data:' . $mime . ';base64,' . base64_encode($bytes);
+        }
 
-        $pdf = Pdf::loadHTML($html)->setPaper('A4', 'portrait');
-        return $request->boolean('inline') ? $pdf->stream("tarjeta-af-{$a->codigo_inventario}.pdf") : $pdf->download("tarjeta-af-{$a->codigo_inventario}.pdf");
+        $pdf = Pdf::loadView('reportes.activos-fijos.tarjeta-responsabilidad', [
+            'activo' => $activo,
+            'ctx' => $ctx,
+            'doc' => $doc,
+            'fotoDataUri' => $fotoDataUri,
+        ])->setPaper('A4', 'portrait');
+
+        $fileName = "tarjeta-af-{$activo->codigo_inventario}.pdf";
+        return $request->boolean('inline') ? $pdf->stream($fileName) : $pdf->download($fileName);
+    }
+
+    private function formatoErrorPeriodo(RuntimeException $e): array
+    {
+        $esCerrado = str_contains(strtoupper($e->getMessage()), 'CERRADO');
+        return [
+            'success' => false,
+            'code' => $esCerrado ? 'PERIODO_CONTABLE_CERRADO' : 'ERROR_ACTIVOS_FIJOS',
+            'message' => $e->getMessage(),
+        ];
     }
 }

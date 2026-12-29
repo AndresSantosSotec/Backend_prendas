@@ -98,7 +98,9 @@ class ConfiguracionSistemaController extends Controller
 
             if (!$config) {
                 $clave = (string) $item['clave'];
-                $claveNuevaPermitida = str_starts_with($clave, 'promocion_') || str_starts_with($clave, 'credito_');
+                $claveNuevaPermitida = str_starts_with($clave, 'promocion_')
+                    || str_starts_with($clave, 'credito_')
+                    || str_starts_with($clave, 'biometria_');
                 if (!$claveNuevaPermitida) {
                     continue;
                 }
@@ -112,7 +114,9 @@ class ConfiguracionSistemaController extends Controller
                     $tipo = 'json';
                 }
 
-                $grupo = str_contains($item['clave'], 'promocion') ? 'promociones' : 'creditos';
+                $grupo = str_contains($item['clave'], 'promocion')
+                    ? 'promociones'
+                    : (str_starts_with($clave, 'biometria_') ? 'seguridad' : 'creditos');
 
                 $config = new ConfiguracionSistema();
                 $config->clave = $item['clave'];

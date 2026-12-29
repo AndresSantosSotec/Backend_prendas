@@ -303,6 +303,19 @@ class CreditoPrendarioController extends Controller
             // Gastos adicionales
             'gas_ids' => 'nullable|array',
             'gas_ids.*' => 'integer|exists:gastos,id_gasto',
+            'forma_desembolso' => 'nullable|in:efectivo,transferencia,cheque,deposito_bancario,mixto',
+            'referencia_desembolso' => 'nullable|string|max:100',
+            'idempotency_key' => 'nullable|string|max:255',
+            'medios' => 'nullable|array|min:1',
+            'medios.*.medio' => 'required_with:medios|in:EFECTIVO,CHEQUE,TRANSFERENCIA,efectivo,cheque,transferencia',
+            'medios.*.monto' => 'required_with:medios|numeric|min:0.01',
+            'medios.*.cuenta_bancaria_id' => 'nullable|integer',
+            'medios.*.banco_id' => 'nullable|integer',
+            'medios.*.referencia' => 'nullable|string|max:80',
+            'medios.*.beneficiario' => 'nullable|string|max:180',
+            'medios.*.fecha_transferencia' => 'nullable|date',
+            'medios.*.cuenta_destino_cliente' => 'nullable|string|max:80',
+            'medios.*.es_no_negociable' => 'nullable|boolean',
             'prendas' => 'required|array|min:1',
             'prendas.*.categoria_producto_id' => 'required|exists:categoria_productos,id',
             'prendas.*.descripcion_general' => 'required|string|max:500',
@@ -459,6 +472,18 @@ class CreditoPrendarioController extends Controller
                 $moraMontoFijo = $plan?->mora_monto_fijo ?? $categoria?->mora_monto_fijo_default ?? null;
             }
 
+            $mediosRequest = $request->input('medios');
+            $usaDesembolsoPorMedios = is_array($mediosRequest) && count($mediosRequest) > 0;
+            $formaPedida = strtolower((string) ($request->forma_desembolso ?? 'efectivo'));
+            if (!$usaDesembolsoPorMedios && in_array($formaPedida, ['cheque', 'transferencia', 'mixto', 'deposito_bancario'], true)) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Indica los medios de desembolso (efectivo, cheque o transferencia) antes de confirmar el empeño.',
+                ], 422);
+            }
+
             // Crear crédito prendario con todos los campos
             $datosCredito = [
                 'numero_credito' => $numeroCredito,
@@ -485,12 +510,17 @@ class CreditoPrendarioController extends Controller
                 'monto_cuota' => $montoCuota,
                 'fecha_desembolso' => $request->fecha_desembolso ? Carbon::parse($request->fecha_desembolso) : null,
                 'observaciones' => $request->observaciones,
-                // Estado inicial: vigente (el crédito se aprueba y desembolsa al crearse desde el wizard)
-                'estado' => 'vigente',
+                // Efectivo simple: vigente y desembolsado al crear, igual que antes.
+                // Cheque, transferencia o mixto: aprobado; el motor mixto desembolsa antes del commit.
+                'estado' => $usaDesembolsoPorMedios ? 'aprobado' : 'vigente',
                 'fecha_solicitud' => now(),
                 'fecha_aprobacion' => now(),
-                'fecha_desembolso' => $request->fecha_desembolso ? Carbon::parse($request->fecha_desembolso) : now(),
-                'monto_desembolsado' => $request->monto_aprobado ?? $request->monto_solicitado,
+                'fecha_desembolso' => $usaDesembolsoPorMedios
+                    ? null
+                    : ($request->fecha_desembolso ? Carbon::parse($request->fecha_desembolso) : now()),
+                'monto_desembolsado' => $usaDesembolsoPorMedios
+                    ? 0
+                    : ($request->monto_aprobado ?? $request->monto_solicitado),
                 'fecha_vencimiento' => $fechaVencimiento,
                 // Inicializar campos de capital e intereses
                 'capital_pendiente' => $request->monto_aprobado ?? $request->monto_solicitado,
@@ -799,9 +829,44 @@ class CreditoPrendarioController extends Controller
             // ========================================
             // REGISTRAR DESEMBOLSO EN CAJA (EGRESO)
             // ========================================
-            // Solo si el desembolso es en efectivo y hay caja abierta
+            // Solo si el desembolso es en efectivo y hay caja abierta.
+            // Si llegaron medios, el motor mixto registra caja, bancos y la póliza.
             $formaDesembolso = $request->forma_desembolso ?? 'efectivo';
-            if ($formaDesembolso === 'efectivo') {
+            if ($usaDesembolsoPorMedios) {
+                try {
+                    $credito->load('cliente');
+                    $mixtoService = app(\App\Services\Operativos\DesembolsoMixtoService::class);
+                    $resultadoMixto = $mixtoService->ejecutar($credito, [
+                        'medios' => $mediosRequest,
+                        'fecha' => $request->fecha_desembolso
+                            ? Carbon::parse($request->fecha_desembolso)->toDateString()
+                            : now()->toDateString(),
+                        'idempotency_key' => (string) ($request->idempotency_key ?? ''),
+                        'referencia_desembolso' => $request->referencia_desembolso,
+                    ], Auth::id());
+
+                    if (!empty($resultadoMixto['idempotente'])) {
+                        DB::rollBack();
+
+                        return response()->json([
+                            'success' => false,
+                            'message' => 'La clave de este desembolso ya fue usada. Vuelve a confirmar el empeño.',
+                        ], 422);
+                    }
+
+                    $credito = $resultadoMixto['credito'] ?? $credito->fresh();
+                    $formaDesembolso = $credito->forma_desembolso ?? $formaDesembolso;
+                } catch (\Illuminate\Database\QueryException $desembolsoSql) {
+                    throw $desembolsoSql;
+                } catch (\InvalidArgumentException | \RuntimeException $desembolsoEx) {
+                    DB::rollBack();
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => $desembolsoEx->getMessage(),
+                    ], 422);
+                }
+            } elseif ($formaDesembolso === 'efectivo') {
                 $montoDesembolso = $credito->monto_aprobado ?? $credito->monto_solicitado;
                 $clienteNombre = null;
                 if ($credito->cliente) {
@@ -827,10 +892,11 @@ class CreditoPrendarioController extends Controller
 
             DB::commit();
 
-            // Registrar asiento contable automático del desembolso al crear crédito vigente
+            // Registrar asiento contable automático del desembolso al crear crédito vigente.
+            // El desembolso por medios ya dejó su póliza dentro de la transacción.
             try {
                 $montoContable = (float) ($credito->monto_aprobado ?? $credito->monto_solicitado ?? 0);
-                if ($montoContable > 0) {
+                if (!$usaDesembolsoPorMedios && $montoContable > 0) {
                     $this->contabilidadService->registrarAsiento('credito_desembolso', [
                         'sucursal_id' => $credito->sucursal_id,
                         'usuario_id' => Auth::id() ?? $credito->cajero_id,
@@ -1973,14 +2039,22 @@ class CreditoPrendarioController extends Controller
     }
 
     /**
-     * Desembolsar crédito (Estado: aprobado → vigente)
+     * Desembolsar crédito (Estado: aprobado → vigente).
+     * Soporta desembolso único y desembolso múltiple/mixto (EFECTIVO + CHEQUE + TRANSFERENCIA).
      */
     public function desembolsar(Request $request, string $id): JsonResponse
     {
         $validator = Validator::make($request->all(), [
-            'forma_desembolso' => 'required|in:efectivo,transferencia,cheque,deposito_bancario',
+            'forma_desembolso' => 'required|in:efectivo,transferencia,cheque,deposito_bancario,mixto',
             'referencia_desembolso' => 'nullable|string|max:100',
             'idempotency_key' => 'required|string|max:255',
+            'fecha' => 'nullable|date',
+            'medios' => 'nullable|array|min:1',
+            'medios.*.medio' => 'required_with:medios|in:EFECTIVO,CHEQUE,TRANSFERENCIA,efectivo,cheque,transferencia',
+            'medios.*.monto' => 'required_with:medios|numeric|min:0.01',
+            'medios.*.cuenta_bancaria_id' => 'nullable|integer',
+            'medios.*.referencia' => 'nullable|string|max:80',
+            'medios.*.beneficiario' => 'nullable|string|max:180',
         ], [
             'forma_desembolso.required' => 'La forma de desembolso es requerida',
             'idempotency_key.required' => 'El idempotency_key es requerido',
@@ -1994,13 +2068,80 @@ class CreditoPrendarioController extends Controller
             ], 422);
         }
 
-        $credito = CreditoPrendario::find($id);
+        $credito = CreditoPrendario::with('cliente')->find($id);
 
         if (!$credito) {
             return response()->json([
                 'success' => false,
                 'message' => 'Crédito prendario no encontrado'
             ], 404);
+        }
+
+        // Desembolso múltiple / mixto (o con array medios explícito)
+        if ($request->filled('medios') || strtolower((string) $request->forma_desembolso) === 'mixto') {
+            try {
+                $mixtoService = app(\App\Services\Operativos\DesembolsoMixtoService::class);
+                $res = $mixtoService->ejecutar($credito, $request->all(), Auth::id());
+
+                if (!empty($res['idempotente'])) {
+                    return response()->json([
+                        'success' => true,
+                        'message' => 'Desembolso ya procesado (idempotencia)',
+                        'data' => $res['resultado'],
+                    ]);
+                }
+
+                $formatted = $this->formatCredito($res['credito']);
+                $formatted['medios_desembolso'] = $res['medios'];
+                $formatted['diario_id'] = $res['diario']->id;
+
+                IdempotencyKey::guardar(
+                    (string) $request->idempotency_key,
+                    'desembolso',
+                    $credito->id,
+                    $res['movimiento']->id,
+                    $formatted
+                );
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Crédito desembolsado exitosamente',
+                    'data' => $formatted,
+                    'medios' => $res['medios'],
+                    'diario_id' => $res['diario']->id,
+                ], 200);
+            } catch (\InvalidArgumentException $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], 422);
+            } catch (\RuntimeException $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], 422);
+            } catch (\Exception $e) {
+                Log::error('Error al desembolsar crédito (mixto): ' . $e->getMessage(), [
+                    'trace' => $e->getTraceAsString(),
+                    'request' => $request->all(),
+                ]);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Error al desembolsar el crédito',
+                    'error' => config('app.debug') ? $e->getMessage() : 'Error interno del servidor',
+                ], 500);
+            }
+        }
+
+        // Asegurar período contable abierto para desembolso simple
+        try {
+            $fechaDesem = $request->filled('fecha') ? substr((string) $request->fecha, 0, 10) : now()->toDateString();
+            app(\App\Services\Contabilidad\PeriodoContableService::class)->asegurarPeriodoAbierto($fechaDesem, $credito->sucursal_id);
+        } catch (\RuntimeException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
         }
 
         // Validar estado (debe ser 'aprobado' o 'solicitado' para permitir desembolso directo)
@@ -3022,6 +3163,20 @@ class CreditoPrendarioController extends Controller
             );
 
             DB::commit();
+
+            try {
+                app(\App\Services\NotificacionService::class)->notificar([
+                    'sucursal_id' => $credito->sucursal_id,
+                    'rol_destino' => 'administrador',
+                    'tipo' => 'ANULACION',
+                    'titulo' => "Movimiento anulado (#{$credito->numero_credito})",
+                    'mensaje' => "Se anuló {$movimiento->numero_movimiento}. Motivo: {$request->motivo}",
+                    'modulo' => 'creditos',
+                    'referencia_id' => $credito->id,
+                    'prioridad' => 'alta',
+                ]);
+            } catch (\Throwable) {
+            }
 
             return response()->json([
                 'success' => true,

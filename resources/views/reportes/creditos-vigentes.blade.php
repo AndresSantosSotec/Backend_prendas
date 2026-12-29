@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <title>Reporte de Créditos Vigentes</title>
+    <title>Cartera Activa Consolidada</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: 'Courier New', monospace; font-size: 9px; color: #000; line-height: 1.3; }
@@ -24,7 +24,7 @@
 </head>
 <body>
     <div class="header">
-        <h1>REPORTE DE CRÉDITOS VIGENTES</h1>
+        <h1>CARTERA ACTIVA CONSOLIDADA</h1>
         <div class="subtitle">
             Corte al {{ $fecha_corte }} | Generado el {{ $generado_en }} por {{ $generado_por }}
         </div>
@@ -32,7 +32,7 @@
 
     <table class="stats-table">
         <tr>
-            <td style="width:20%; padding:3px;"><div class="stat-box"><div class="stat-label">Créditos Vigentes</div><div class="stat-value">{{ $estadisticas['total_creditos'] }}</div></div></td>
+            <td style="width:20%; padding:3px;"><div class="stat-box"><div class="stat-label">Créditos Activos</div><div class="stat-value">{{ $estadisticas['total_creditos'] }}</div></div></td>
             <td style="width:20%; padding:3px;"><div class="stat-box"><div class="stat-label">Total Otorgado</div><div class="stat-value">Q{{ number_format($estadisticas['total_otorgado'], 2) }}</div></div></td>
             <td style="width:20%; padding:3px;"><div class="stat-box"><div class="stat-label">Capital Cobrado</div><div class="stat-value">Q{{ number_format($estadisticas['capital_cobrado'], 2) }}</div></div></td>
             <td style="width:20%; padding:3px;"><div class="stat-box"><div class="stat-label">Recup. Ventas (Op.)</div><div class="stat-value" style="color: #15803d;">Q{{ number_format($estadisticas['recuperado_ventas'] ?? 0, 2) }}</div></div></td>

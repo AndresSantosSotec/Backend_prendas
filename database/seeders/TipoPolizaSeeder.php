@@ -55,6 +55,38 @@ class TipoPolizaSeeder extends Seeder
                 'usuario_aprobador_rol' => null,
                 'activo' => true,
             ],
+            [
+                'codigo' => 'PA',
+                'nombre' => 'Partida de Apertura',
+                'descripcion' => 'Registra saldos iniciales y apertura de ejercicio contable',
+                'requiere_aprobacion' => true,
+                'usuario_aprobador_rol' => 'contador',
+                'activo' => true,
+            ],
+            [
+                'codigo' => 'DP',
+                'nombre' => 'Depósito Bancario',
+                'descripcion' => 'Registra depósitos bancarios desde caja, bóveda u otros orígenes',
+                'requiere_aprobacion' => false,
+                'usuario_aprobador_rol' => null,
+                'activo' => true,
+            ],
+            [
+                'codigo' => 'NC',
+                'nombre' => 'Nota de Crédito Bancaria',
+                'descripcion' => 'Registra abonos y notas de crédito emitidas por el banco',
+                'requiere_aprobacion' => false,
+                'usuario_aprobador_rol' => null,
+                'activo' => true,
+            ],
+            [
+                'codigo' => 'ND',
+                'nombre' => 'Nota de Débito Bancaria',
+                'descripcion' => 'Registra cargos, comisiones y notas de débito emitidas por el banco',
+                'requiere_aprobacion' => false,
+                'usuario_aprobador_rol' => null,
+                'activo' => true,
+            ],
         ];
 
         foreach ($tiposPoliza as $tipo) {

@@ -108,6 +108,12 @@ class Venta extends Model
         'total_credito',
         'anticipo_apartado',
         'dias_apartado',
+        'fel_anulada',
+        'fel_motivo_anulacion',
+        'fel_anulacion_xml_path',
+        'fel_anulacion_pdf_path',
+        'fel_anulado_por',
+        'fel_anulado_en',
     ];
 
     protected $casts = [
@@ -138,6 +144,8 @@ class Venta extends Model
         'dias_apartado' => 'integer',
         'consumidor_final' => 'boolean',
         'certificada' => 'boolean',
+        'fel_anulada' => 'boolean',
+        'fel_anulado_en' => 'datetime',
         'cuotas_pagadas' => 'integer',
         'numero_cuotas' => 'integer',
         'plazo_dias' => 'integer',

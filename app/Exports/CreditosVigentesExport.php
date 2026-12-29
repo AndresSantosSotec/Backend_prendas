@@ -25,7 +25,7 @@ class CreditosVigentesExport implements FromArray, WithHeadings, ShouldAutoSize,
 
     public function title(): string
     {
-        return 'Créditos Vigentes';
+        return 'Cartera Activa';
     }
 
     public function startCell(): string
@@ -109,7 +109,7 @@ class CreditosVigentesExport implements FromArray, WithHeadings, ShouldAutoSize,
     {
         // Título del reporte
         $sheet->mergeCells('A1:P1');
-        $sheet->setCellValue('A1', 'DIGIPRENDA - REPORTE DE CRÉDITOS VIGENTES Y RECUPERACIONES');
+        $sheet->setCellValue('A1', 'DIGIPRENDA - CARTERA ACTIVA CONSOLIDADA');
         $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14)->setColor(new \PhpOffice\PhpSpreadsheet\Style\Color('FF1E3A8A'));
         $sheet->getStyle('A1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
 

@@ -26,16 +26,25 @@ class OtroGastoMovimiento extends Model
         'forma_pago',
         'estado',
         'anulado_motivo',
+        'es_depreciable',
+        'af_categoria_id',
+        'proveedor_id',
     ];
 
     protected $casts = [
-        'fecha'  => 'date',
-        'monto'  => 'decimal:2',
+        'fecha'          => 'date',
+        'monto'          => 'decimal:2',
+        'es_depreciable' => 'boolean',
     ];
 
     public function tipo_gasto()
     {
         return $this->belongsTo(OtroGastoTipo::class, 'otro_gasto_tipo_id');
+    }
+
+    public function tipoGasto()
+    {
+        return $this->tipo_gasto();
     }
 
     public function user()

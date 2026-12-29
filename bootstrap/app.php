@@ -30,6 +30,9 @@ return Application::configure(basePath: dirname(__DIR__))
             'throttle.downloads' => \App\Http\Middleware\ThrottleDownloads::class,
             'sucursal.scope' => \App\Http\Middleware\SucursalScope::class,
             'superadmin' => \App\Http\Middleware\EnsureSuperAdmin::class,
+            'periodo.abierto' => \App\Http\Middleware\CheckPeriodoContableAbierto::class,
+            'modulo' => \App\Http\Middleware\CheckModuloActivo::class,
+            'permiso' => \App\Http\Middleware\CheckModulePermission::class,
         ]);
 
         $middleware->validateCsrfTokens(except: [

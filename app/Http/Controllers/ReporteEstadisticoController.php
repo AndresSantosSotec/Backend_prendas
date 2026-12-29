@@ -22,8 +22,7 @@ class ReporteEstadisticoController extends BaseReporteController
     {
         $sucursalId = $this->resolverSucursalPermitida($request);
         $q = CreditoPrendario::with(['cliente', 'sucursal', 'prendas.categoriaProducto'])
-            ->whereIn('estado', ['vigente', 'vencido', 'en_mora'])
-            ->where('capital_pendiente', '>', 0);
+            ->carteraActiva();
 
         if ($sucursalId) {
             $q->where('sucursal_id', $sucursalId);

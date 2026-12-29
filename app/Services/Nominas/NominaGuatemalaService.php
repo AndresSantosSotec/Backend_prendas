@@ -8,29 +8,27 @@ class NominaGuatemalaService
     public const DEDUCCION_PERSONAL_ISR_ANUAL = 48000.00;
     public const LIMITE_TRAMO_5_ISR = 300000.00;
 
+    private readonly NominaMotorLegalService $motor;
+
+    public function __construct(?NominaMotorLegalService $motor = null)
+    {
+        $this->motor = $motor ?? new NominaMotorLegalService();
+    }
+
     /**
      * Horas diarias legales por jornada (Arts. 116-117 Código de Trabajo GT)
      */
     public function horasPorJornada(string $jornada): int
     {
-        return match (strtoupper($jornada)) {
-            'MIXTO' => 7,
-            'NOCTURNO' => 6,
-            default => 8, // DIURNO
-        };
+        return $this->motor->horasPorJornada($jornada);
     }
 
     /**
-     * Cálculo de horas extra al 1.5x (Art. 121 Código de Trabajo)
+     * Cálculo de horas extra al 1.5x (Art. 121 Código de Trabajo, tarifa 4 decimales)
      */
     public function calcularHorasExtra(float $salarioBaseMensual, float $horasExtra, string $jornada = 'DIURNO'): float
     {
-        if ($horasExtra <= 0 || $salarioBaseMensual <= 0) {
-            return 0.00;
-        }
-        $horasDia = $this->horasPorJornada($jornada);
-        $valorHoraOrdinaria = ($salarioBaseMensual / 30) / $horasDia;
-        return round($valorHoraOrdinaria * 1.5 * $horasExtra, 2);
+        return $this->motor->calcularHorasExtra($salarioBaseMensual, $horasExtra, $jornada);
     }
 
     /**
@@ -219,6 +217,130 @@ class NominaGuatemalaService
             'bono14_proporcional' => $bono14,
             'vacaciones_proporcionales' => $vacaciones,
             'total_finiquito' => round($indemnizacion + $aguinaldo + $bono14 + $vacaciones, 2),
+        ];
+    }
+
+    /**
+     * Anticipo de 1ra quincena según modo configurado (sin descuentos ni incentivo).
+     */
+    public function calcularAnticipoQuincenal(
+        float $salarioBase,
+        string $anticipoModo = 'HEREDA',
+        float $anticipoValor = 0.0,
+        float $porcentajeDefault = 40.0
+    ): float {
+        return $this->motor->calcularAnticipoQuincenal($salarioBase, $anticipoModo, $anticipoValor, $porcentajeDefault);
+    }
+
+    /**
+     * Ajuste por días de suspensión IGSS / Maternidad o faltas en un mes comercial de 30 días.
+     */
+    public function calcularAjusteDiasSuspension(
+        float $salarioBase,
+        float $bonificacionBase,
+        int $diasSuspension,
+        int $diasFalta = 0
+    ): array {
+        $diasNoLaborados = min(30, max(0, $diasSuspension + $diasFalta));
+        $diasLaborados = max(0, 30 - $diasNoLaborados);
+        $factor = $diasLaborados / 30;
+
+        return [
+            'dias_laborados' => $diasLaborados,
+            'dias_suspension' => max(0, $diasSuspension),
+            'salario_ordinario' => round($salarioBase * $factor, 2),
+            'bonificacion_incentivo' => round($bonificacionBase * $factor, 2),
+        ];
+    }
+
+    /**
+     * ISR mensual incluyendo ingresos variables marginales, crédito Planilla IVA
+     * y ajuste anual en diciembre.
+     */
+    public function calcularIsrConVariables(
+        float $salarioOrdinarioMensual,
+        float $ingresosVariablesMes,
+        float $bonificacionIncentivoMensual = self::BONIFICACION_INCENTIVO_GT,
+        float $igssLaboralMensual = 0.0,
+        float $creditoPlanillaIvaAnual = 0.0,
+        bool $esAjusteDiciembre = false,
+        float $isrRetenidoPrevioAnio = 0.0
+    ): float {
+        $isrBaseMensual = $this->calcularIsrMensual(
+            $salarioOrdinarioMensual,
+            $bonificacionIncentivoMensual,
+            $igssLaboralMensual,
+            $creditoPlanillaIvaAnual
+        );
+
+        $rentaBrutaAnualBase = ($salarioOrdinarioMensual + $bonificacionIncentivoMensual) * 12;
+        $rentaImponibleBase = max(0.0, $rentaBrutaAnualBase - self::DEDUCCION_PERSONAL_ISR_ANUAL - ($igssLaboralMensual * 12));
+
+        // Tasa marginal 5% hasta Q300,000 anuales, 7% sobre excedente
+        $tasaMarginal = $rentaImponibleBase > self::LIMITE_TRAMO_5_ISR ? 0.07 : 0.05;
+        $isrVariable = ($rentaImponibleBase > 0 || $ingresosVariablesMes > 0)
+            ? round(max(0.0, $ingresosVariablesMes) * $tasaMarginal, 2)
+            : 0.00;
+
+        $totalMensual = round($isrBaseMensual + $isrVariable, 2);
+
+        if ($esAjusteDiciembre) {
+            $isrAnualEsperado = round(($isrBaseMensual * 12) + $isrVariable, 2);
+            return round(max(0.0, $isrAnualEsperado - $isrRetenidoPrevioAnio), 2);
+        }
+
+        return $totalMensual;
+    }
+
+    /**
+     * Aguinaldo (Decreto 76-78) con soporte 100% o 50%/50% y proyección al 30 de noviembre.
+     */
+    public function calcularAguinaldoProyectado(
+        float $salarioPromedio,
+        int $diasLaborados,
+        string $modalidad = '100',
+        bool $proyectarAl30Nov = false,
+        int $diasProyectadosAdicionales = 0
+    ): array {
+        $diasEfectivos = min(365, max(0, $diasLaborados + ($proyectarAl30Nov ? max(0, $diasProyectadosAdicionales) : 0)));
+        $esMitad = in_array($modalidad, ['50_50', '50'], true);
+        $totalAnual = $this->calcularAguinaldo($salarioPromedio, $diasEfectivos, false);
+        $montoPago = $this->calcularAguinaldo($salarioPromedio, $diasEfectivos, $esMitad);
+
+        return [
+            'modalidad' => $esMitad ? '50_50' : '100',
+            'dias_calculados' => $diasEfectivos,
+            'total_anual' => $totalAnual,
+            'monto_pago' => $montoPago,
+            'saldo_restante' => round(max(0.0, $totalAnual - $montoPago), 2),
+        ];
+    }
+
+    /**
+     * Preaviso según Art. 83 Código de Trabajo Guatemala (5 tramos exactos).
+     */
+    public function calcularPreaviso(float $salarioMensual, int $diasAntiguedad): float
+    {
+        return $this->motor->calcularPreaviso($salarioMensual, $diasAntiguedad)['monto'];
+    }
+
+    /**
+     * Provisiones mensuales sobre sueldo devengado real (sin bonificación incentivo):
+     * Aguinaldo 8.3333% (1/12), Bono 14 8.3333% (1/12), Vacaciones 4.1667% (15/360),
+     * Indemnización configurable (default 14/12/12 = 9.7222%).
+     */
+    public function calcularProvisionesMensuales(float $sueldoDevengadoReal, ?float $tasaIndemnizacion = null): array
+    {
+        $base = max(0.0, $sueldoDevengadoReal);
+        $indem = $tasaIndemnizacion === null
+            ? round($base * (14 / 12) / 12, 2)
+            : round($base * ($tasaIndemnizacion / 100), 2);
+
+        return [
+            'prov_aguinaldo' => round($base / 12, 2),
+            'prov_bono14' => round($base / 12, 2),
+            'prov_vacaciones' => round($base * (15 / 360), 2),
+            'prov_indemnizacion' => $indem,
         ];
     }
 }

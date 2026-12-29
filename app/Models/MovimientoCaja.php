@@ -4,12 +4,13 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use App\Models\Concerns\MarcaEstadoAnulado;
 use App\Traits\Auditable;
 
 class MovimientoCaja extends Model
 {
-    use HasFactory, Auditable, MarcaEstadoAnulado;
+    use HasFactory, SoftDeletes, Auditable, MarcaEstadoAnulado;
 
     protected string $auditoriaModulo = 'caja';
     public static bool $auditarDeshabilitado = false;
@@ -62,6 +63,12 @@ class MovimientoCaja extends Model
 
     /** Bóveda relacionada con este movimiento (modo integrado). */
     public function boveda()
+    {
+        return $this->belongsTo(Boveda::class, 'boveda_id');
+    }
+
+    /** Alias retrocompatible para consultas que cargan bovedaOrigen. */
+    public function bovedaOrigen()
     {
         return $this->belongsTo(Boveda::class, 'boveda_id');
     }

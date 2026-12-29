@@ -33,6 +33,8 @@ class VentaCreditoService
     public function registrarAbono(Venta $venta, array $datos): array
     {
         return DB::transaction(function () use ($venta, $datos) {
+            $venta = Venta::whereKey($venta->id)->lockForUpdate()->firstOrFail();
+
             // 1. Validar que la venta permita pagos
             $this->validarVentaParaPago($venta);
 

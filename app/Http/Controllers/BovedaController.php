@@ -437,6 +437,22 @@ class BovedaController extends Controller
 
             DB::commit();
 
+            if ($estado === 'pendiente') {
+                try {
+                    app(\App\Services\NotificacionService::class)->notificar([
+                        'sucursal_id' => $boveda->sucursal_id,
+                        'rol_destino' => 'administrador',
+                        'tipo' => 'BOVEDA_PENDIENTE',
+                        'titulo' => "Movimiento de bóveda pendiente ({$boveda->codigo})",
+                        'mensaje' => "Solicitud de {$request->tipo_movimiento} por Q" . number_format((float) $request->monto, 2) . ". Requiere aprobación.",
+                        'modulo' => 'boveda',
+                        'referencia_id' => $movimiento->id,
+                        'prioridad' => 'alta',
+                    ]);
+                } catch (\Throwable) {
+                }
+            }
+
             $message = $estado === 'aprobado' ? 'Movimiento registrado y aprobado' : 'Movimiento registrado, pendiente de aprobación';
 
             return response()->json([

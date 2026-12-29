@@ -22,6 +22,12 @@ class CreditoPrendario extends Model
      */
     public const ESTADOS_FINALES = ['pagado', 'cancelado', 'incobrable', 'liquidado', 'rematado'];
 
+    /** Contratos que todavía forman la cartera viva. */
+    public const ESTADOS_CARTERA_ACTIVA = ['vigente', 'vencido', 'en_mora'];
+
+    /** Garantías que siguen respaldando un crédito activo. */
+    public const ESTADOS_PRENDA_EN_GARANTIA = ['en_custodia', 'en_venta'];
+
     /**
      * Boot del modelo - eventos y validaciones
      */
@@ -96,6 +102,7 @@ class CreditoPrendario extends Model
         'dias_mora',
         'calificacion',
         'forma_desembolso',
+        'clasificacion_desembolso',
         'referencia_desembolso',
         'observaciones',
         'motivo_rechazo',
@@ -247,6 +254,35 @@ class CreditoPrendario extends Model
     }
 
     // Scopes útiles
+    public function scopeCarteraActiva($query)
+    {
+        return $query
+            ->whereIn('estado', self::ESTADOS_CARTERA_ACTIVA)
+            ->where('capital_pendiente', '>', 0)
+            ->whereHas('prendas', function ($prendas) {
+                $prendas->whereIn('estado', self::ESTADOS_PRENDA_EN_GARANTIA);
+            });
+    }
+
+    public function estaEnCarteraActiva(): bool
+    {
+        if (!in_array($this->estado, self::ESTADOS_CARTERA_ACTIVA, true)) {
+            return false;
+        }
+
+        if ((float) $this->capital_pendiente <= 0) {
+            return false;
+        }
+
+        $prendas = $this->relationLoaded('prendas')
+            ? $this->prendas
+            : $this->prendas()->get(['id', 'credito_prendario_id', 'estado']);
+
+        return $prendas->contains(
+            fn ($prenda) => in_array($prenda->estado, self::ESTADOS_PRENDA_EN_GARANTIA, true)
+        );
+    }
+
     public function scopeVigentes($query)
     {
         return $query->where('estado', 'vigente');

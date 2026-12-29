@@ -2,6 +2,7 @@
 
 namespace App\Models\Contabilidad;
 
+use App\Models\Bancos\BancoMovimiento;
 use App\Models\Sucursal;
 use App\Models\Moneda;
 use Illuminate\Database\Eloquent\Model;
@@ -17,6 +18,10 @@ class CtbBanco extends Model
 
     protected $fillable = [
         'banco_id',
+        'tb_banco_id',
+        'codigo_banco',
+        'nombre_banco',
+        'abreviatura',
         'cuenta_contable_id',
         'sucursal_id',
         'moneda_id',
@@ -24,6 +29,7 @@ class CtbBanco extends Model
         'tipo_cuenta',
         'saldo_inicial',
         'saldo_actual',
+        'correlativo_cheque_actual',
         'fecha_apertura',
         'estado',
         'permite_sobregiros',
@@ -35,8 +41,9 @@ class CtbBanco extends Model
         'saldo_inicial' => 'decimal:2',
         'saldo_actual' => 'decimal:2',
         'limite_sobregiro' => 'decimal:2',
+        'correlativo_cheque_actual' => 'integer',
         'permite_sobregiros' => 'boolean',
-        'fecha_apertura' => 'date',
+        'fecha_apertura' => 'date:Y-m-d',
     ];
 
     /**
@@ -77,6 +84,16 @@ class CtbBanco extends Model
     public function movimientos(): HasMany
     {
         return $this->hasMany(CtbMovimiento::class, 'banco_ctb_id');
+    }
+
+    public function saldosMensuales(): HasMany
+    {
+        return $this->hasMany(CtbSaldoBanco::class, 'cuenta_bancaria_id');
+    }
+
+    public function bancoMovimientos(): HasMany
+    {
+        return $this->hasMany(BancoMovimiento::class, 'cuenta_bancaria_id');
     }
 
     /**

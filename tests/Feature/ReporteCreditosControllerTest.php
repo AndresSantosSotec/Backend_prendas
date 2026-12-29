@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CategoriaProducto;
 use App\Models\Cliente;
 use App\Models\CreditoMovimiento;
 use App\Models\CreditoPlanPago;
@@ -169,7 +170,7 @@ class ReporteCreditosControllerTest extends TestCase
             ->assertJsonPath('data.estadisticas.capital_pendiente', 500);
     }
 
-    public function test_reporte_creditos_vigentes_respeta_rango_de_fechas(): void
+    public function test_reporte_cartera_consolidada_incluye_creditos_anteriores_al_periodo(): void
     {
         $sucursal = Sucursal::create([
             'codigo' => 'SUC-01',
@@ -233,13 +234,15 @@ class ReporteCreditosControllerTest extends TestCase
             'capital_pendiente' => 2000,
         ]);
 
-        // Consultamos con rango de fecha_desde = 2026-06-10 hasta 2026-06-20
+        // El período del filtro no debe recortar la cartera: ambos créditos ya estaban desembolsados al corte.
         $response = $this->actingAs($user)->getJson('/api/v1/reportes/creditos/vigentes/vista-previa?fecha_inicio=2026-06-10&fecha_fin=2026-06-20');
 
         $response->assertStatus(200)
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.total_registros', 1)
-            ->assertJsonPath('data.creditos.0.numero_credito', 'CP-1002');
+            ->assertJsonPath('data.fecha_corte', '2026-06-20')
+            ->assertJsonPath('data.total_registros', 2)
+            ->assertJsonFragment(['numero_credito' => 'CP-1001'])
+            ->assertJsonFragment(['numero_credito' => 'CP-1002']);
     }
 
     public function test_reporte_creditos_vigentes_incluye_recuperaciones_por_ventas(): void
@@ -289,8 +292,14 @@ class ReporteCreditosControllerTest extends TestCase
             'capital_pendiente' => 1500,
         ]);
 
+        $categoria = CategoriaProducto::firstOrCreate(
+            ['codigo' => 'JOY-TEST'],
+            ['nombre' => 'Joyería Test', 'activa' => true]
+        );
+
         $prenda = Prenda::create([
             'credito_prendario_id' => $credito->id,
+            'categoria_producto_id' => $categoria->id,
             'sucursal_id' => $sucursal->id,
             'codigo_prenda' => 'PR-3001',
             'descripcion' => 'Anillo de oro 14k',
@@ -298,6 +307,7 @@ class ReporteCreditosControllerTest extends TestCase
             'valor_tasacion' => 1800,
             'valor_prestamo' => 1500,
             'precio_venta' => 1600,
+            'fecha_ingreso' => '2026-05-01',
         ]);
 
         $venta = Venta::create([
