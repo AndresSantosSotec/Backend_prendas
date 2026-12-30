@@ -346,8 +346,8 @@ class ComprasOperativasController extends BaseReporteController
         $rolesPermitidos = ['superadmin', 'administrador', 'admin', 'contador', 'gerente'];
         $permitido = in_array($rol, $rolesPermitidos, true)
             || ($user->hasPermission('compras_operativas', 'crear')
-                || $user->hasPermission('ventas', 'anular')
-                || $user->hasPermission('contabilidad', 'crear'));
+                || $user->canKey('fel.anular_dte')
+                || $user->hasPermission('contabilidad', 'crear_partida'));
 
         if (!$permitido) {
             return response()->json([

@@ -52,6 +52,11 @@ class Permission extends Model
                     'bancos.saldos_iniciales' => 'Gestionar saldos iniciales mensuales por cuenta bancaria',
                     'bancos.catalogo_cheques' => 'Gestionar catálogo de campos adicionales dinámicos para cheques',
                     'bancos.reportes' => 'Generar y exportar reportes bancarios (Libro Bancos, Saldos, Conciliación)',
+                    'seguridad.ver' => 'Ver módulo consolidado de Seguridad y Permisos (roles, excepciones, niveles y acceso a datos)',
+                    'seguridad.gestionar_roles' => 'Crear, editar, restaurar y eliminar roles y plantillas de permisos',
+                    'seguridad.gestionar_usuarios' => 'Cambiar rol y configurar excepciones/overrides de permisos por usuario',
+                    'seguridad.gestionar_datos' => 'Configurar reglas de acceso a datos (categorías, planes, sucursales, bancos y asesores)',
+                    'seguridad.gestionar_modulos' => 'Activar o desactivar módulos del sistema en la instancia',
                     default => ucfirst(str_replace('_', ' ', (string) $accion)).' en '.ucfirst(str_replace('_', ' ', (string) $modulo)),
                 };
 
@@ -78,6 +83,7 @@ class Permission extends Model
         'caja' => ['abrir', 'cerrar', 'ver_movimientos', 'gestionar_cajas', 'anular_movimiento', 'editar_fecha_apertura'],
         'reportes' => ['generar', 'exportar'],
         'usuarios' => ['ver', 'crear', 'editar', 'eliminar', 'asignar_permisos'],
+        'seguridad' => ['ver', 'gestionar_roles', 'gestionar_usuarios', 'gestionar_datos', 'gestionar_modulos'],
         'compras' => ['ver', 'crear', 'editar', 'eliminar'],
         'categorias_productos' => ['ver', 'crear', 'editar', 'eliminar', 'toggle_activa'],
         'gastos' => ['ver', 'crear', 'editar', 'eliminar', 'asignar_credito'],

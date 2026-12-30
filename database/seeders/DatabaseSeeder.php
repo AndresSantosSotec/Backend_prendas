@@ -35,5 +35,10 @@ class DatabaseSeeder extends Seeder
             ConfiguracionSistemaSeeder::class,
             TbDocSeeder::class,
         ]);
+
+        // Sincronizar catálogo canónico de permisos y roles del sistema de forma idempotente
+        if (\Illuminate\Support\Facades\Schema::hasTable('permisos_catalogo')) {
+            \Illuminate\Support\Facades\Artisan::call('permisos:sync');
+        }
     }
 }

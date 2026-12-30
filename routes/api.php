@@ -109,6 +109,7 @@ Route::prefix('v1')->group(function () {
 
         // Autenticación (sin scope de sucursal)
         Route::get('/auth/me', [AuthController::class, 'me']);
+        Route::get('/auth/permisos-efectivos', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'misPermisosEfectivos']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
         Route::post('/auth/logout-all', [AuthController::class, 'logoutAll']);
         Route::post('/auth/change-password', [AuthController::class, 'changePassword']);
@@ -130,8 +131,8 @@ Route::prefix('v1')->group(function () {
             Route::get('/estadisticas', [AuditoriaController::class, 'estadisticas']);
             Route::get('/modulos', [AuditoriaController::class, 'modulos']);
             Route::get('/acciones', [AuditoriaController::class, 'acciones']);
-            Route::get('/modulos-sistema', [\App\Http\Controllers\SistemaModuloController::class, 'index'])->middleware('superadmin');
-            Route::put('/modulos-sistema/{moduloKey}', [\App\Http\Controllers\SistemaModuloController::class, 'actualizar'])->middleware('superadmin');
+            Route::get('/modulos-sistema', [\App\Http\Controllers\SistemaModuloController::class, 'index'])->middleware('permiso:seguridad,gestionar_modulos');
+            Route::put('/modulos-sistema/{moduloKey}', [\App\Http\Controllers\SistemaModuloController::class, 'actualizar'])->middleware('permiso:seguridad,gestionar_modulos');
             Route::post('/test', [AuditoriaController::class, 'test']);
             Route::get('/logs', [\App\Http\Controllers\LogController::class, '__invoke']);
             Route::get('/{id}', [AuditoriaController::class, 'show']);
@@ -162,12 +163,31 @@ Route::prefix('v1')->group(function () {
         Route::delete('/sucursales/{id}', [SucursalController::class, 'destroy']);
         Route::post('/sucursales/{id}/toggle-activa', [SucursalController::class, 'toggleActiva']);
 
-        // Permisos (sin scope de sucursal)
+        // Permisos (sin scope de sucursal — legacy compatible)
         Route::get('/permisos', [PermissionController::class, 'index']);
         Route::get('/permisos/rol/{rol}', [PermissionController::class, 'getRolePermissions']);
         Route::get('/usuarios/{id}/permisos', [PermissionController::class, 'getUserPermissions']);
         Route::put('/usuarios/{id}/permisos', [PermissionController::class, 'updateUserPermissions']);
         Route::post('/usuarios/{id}/permisos/reset', [PermissionController::class, 'resetToDefault']);
+
+        // Seguridad Integral Consolidada (por defecto solo superadmin; delegable vía permisos seguridad.*)
+        Route::prefix('seguridad')->group(function () {
+            Route::get('/catalogo', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'catalogo'])->middleware('permiso:seguridad,ver');
+            Route::get('/roles', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'listarRoles'])->middleware('permiso:seguridad,ver');
+            Route::post('/roles', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'crearRol'])->middleware('permiso:seguridad,gestionar_roles');
+            Route::put('/roles/{id}', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'actualizarRol'])->middleware('permiso:seguridad,gestionar_roles');
+            Route::post('/roles/{id}/restaurar-plantilla', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'restaurarPlantillaRol'])->middleware('permiso:seguridad,gestionar_roles');
+            Route::delete('/roles/{id}', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'eliminarRol'])->middleware('permiso:seguridad,gestionar_roles');
+
+            Route::get('/usuarios', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'listarUsuariosSeguridad'])->middleware('permiso:seguridad,ver');
+            Route::get('/usuarios/{id}/permisos-efectivos', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'permisosEfectivosUsuario'])->middleware('permiso:seguridad,ver');
+            Route::put('/usuarios/{id}/rol', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'asignarRolUsuario'])->middleware('permiso:seguridad,gestionar_usuarios');
+            Route::put('/usuarios/{id}/overrides', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'guardarOverridesUsuario'])->middleware('permiso:seguridad,gestionar_usuarios');
+
+            Route::get('/datos/recursos', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'recursosDatos'])->middleware('permiso:seguridad,ver');
+            Route::get('/usuarios/{id}/datos', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'obtenerDatosUsuario'])->middleware('permiso:seguridad,ver');
+            Route::put('/usuarios/{id}/datos', [\App\Http\Controllers\Security\SeguridadPermisosController::class, 'guardarDatosUsuario'])->middleware('permiso:seguridad,gestionar_datos');
+        });
 
         // 🏢 RUTAS CON SCOPE DE SUCURSAL (todas las operaciones CRUD normales)
         Route::middleware('sucursal.scope')->group(function () {

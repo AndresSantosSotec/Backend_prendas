@@ -15,6 +15,7 @@ class SistemaModulo extends Model
         'dashboard',
         'auditoria',
         'usuarios',
+        'seguridad',
         'perfil',
     ];
 
@@ -72,5 +73,6 @@ class SistemaModulo extends Model
     public static function limpiarCache(): void
     {
         Cache::forget(self::CACHE_KEY);
+        app(\App\Services\Security\PermissionResolverService::class)->invalidarTodos(false);
     }
 }

@@ -39,6 +39,7 @@ class User extends Authenticatable
         'foto_url',
         'password',
         'rol',
+        'role_id',
         'activo',
         'sucursal_id', // Added this line
         'failed_login_attempts',
@@ -89,11 +90,16 @@ class User extends Authenticatable
     }
 
     /**
-     * Verificar si el usuario tiene un permiso específico
+     * Verificar si el usuario tiene un permiso específico (compatible legacy + 4 capas).
      */
     public function hasPermission(string $modulo, string $accion): bool
     {
-        // superadmin y administrador tienen acceso total sin depender de la tabla user_permissions
+        $resolver = app(\App\Services\Security\PermissionResolverService::class);
+        if ($resolver->tablasDisponibles()) {
+            return $resolver->can($this, $modulo, $accion);
+        }
+
+        // Fallback si las tablas nuevas aún no han sido migradas
         if (in_array($this->rol, ['superadmin', 'administrador'])) {
             return true;
         }
@@ -104,12 +110,26 @@ class User extends Authenticatable
             ->exists();
     }
 
+    public function canKey(string $key, int $minLevel = 1): bool
+    {
+        return app(\App\Services\Security\PermissionResolverService::class)->can($this, $key, null, $minLevel);
+    }
+
+    public function permissionLevel(string $key): int
+    {
+        return app(\App\Services\Security\PermissionResolverService::class)->level($this, $key);
+    }
+
     /**
      * Verificar si el usuario tiene acceso a un módulo (cualquier acción)
      */
     public function hasModuleAccess(string $modulo): bool
     {
-        // superadmin y administrador tienen acceso total
+        $resolver = app(\App\Services\Security\PermissionResolverService::class);
+        if ($resolver->tablasDisponibles()) {
+            return $resolver->hasModuleAccess($this, $modulo);
+        }
+
         if (in_array($this->rol, ['superadmin', 'administrador'])) {
             return true;
         }
@@ -195,6 +215,7 @@ class User extends Authenticatable
         }
 
         $this->permissions()->sync($permissionIds);
+        app(\App\Services\Security\PermissionResolverService::class)->invalidarUsuario((int) $this->id);
     }
 
     /**
@@ -214,6 +235,7 @@ class User extends Authenticatable
                 ->pluck('id')
                 ->toArray();
             $this->permissions()->sync($allPermissions);
+            app(\App\Services\Security\PermissionResolverService::class)->invalidarUsuario((int) $this->id);
             return;
         }
 
@@ -231,6 +253,7 @@ class User extends Authenticatable
         }
 
         $this->permissions()->sync($permissionIds);
+        app(\App\Services\Security\PermissionResolverService::class)->invalidarUsuario((int) $this->id);
     }
 
     /**
@@ -281,5 +304,20 @@ class User extends Authenticatable
     public function cajasApertura()
     {
         return $this->hasMany(CajaAperturaCierre::class);
+    }
+
+    public function roleRecord()
+    {
+        return $this->belongsTo(\App\Models\Security\Role::class, 'role_id');
+    }
+
+    public function permissionOverrides()
+    {
+        return $this->hasMany(\App\Models\Security\UsuarioPermisoOverride::class, 'user_id');
+    }
+
+    public function dataPermissions()
+    {
+        return $this->hasMany(\App\Models\Security\PermisoDato::class, 'user_id');
     }
 }

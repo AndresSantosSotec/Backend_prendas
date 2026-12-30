@@ -21,6 +21,10 @@ class BancoPermisoAsignacionService
         }
 
         if ($contexto === 'transferencias') {
+            $nivel = $user->permissionLevel('bancos.asignar_transferencias');
+            if ($nivel > 0) {
+                return $nivel;
+            }
             if ($user->hasPermission('bancos', 'asignar_transferencias_general')) {
                 return 2;
             }
@@ -30,6 +34,10 @@ class BancoPermisoAsignacionService
             return 0;
         }
 
+        $nivel = $user->permissionLevel('bancos.asignar_usuarios');
+        if ($nivel > 0) {
+            return $nivel;
+        }
         if ($user->hasPermission('bancos', 'asignar_usuarios_general')) {
             return 2;
         }
