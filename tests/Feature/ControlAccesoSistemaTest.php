@@ -202,4 +202,24 @@ class ControlAccesoSistemaTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.suspendido', false);
     }
+
+    public function test_listado_y_toggle_modulos_sistema_no_colisiona_con_auditoria_show(): void
+    {
+        $sucursal = $this->crearSucursal();
+        $super = $this->crearSuperAdmin($sucursal);
+        Sanctum::actingAs($super);
+
+        $listRes = $this->getJson('/api/v1/auditoria/modulos-sistema')->assertOk();
+        $keys = collect($listRes->json('data'))->pluck('modulo_key')->all();
+        $this->assertNotEmpty($keys);
+        $this->assertContains('bancos', $keys);
+
+        $this->postJson('/api/v1/auditoria/modulos-sistema/bancos', [
+            'activo' => false,
+        ])->assertOk()->assertJsonPath('data.activo', false);
+
+        $this->postJson('/api/v1/auditoria/modulos-sistema/bancos', [
+            'activo' => true,
+        ])->assertOk()->assertJsonPath('data.activo', true);
+    }
 }

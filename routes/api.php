@@ -156,6 +156,9 @@ Route::prefix('v1')->group(function () {
 
         // Auditoría (solo superadmin - sin scope de sucursal; modulos-sistema delegable vía seguridad.gestionar_modulos)
         Route::prefix('auditoria')->group(function () {
+            Route::get('/modulos-sistema', [\App\Http\Controllers\SistemaModuloController::class, 'index'])->middleware('permiso:seguridad,gestionar_modulos');
+            Route::put('/modulos-sistema/{moduloKey}', [\App\Http\Controllers\SistemaModuloController::class, 'actualizar'])->middleware('permiso:seguridad,gestionar_modulos');
+            Route::post('/modulos-sistema/{moduloKey}', [\App\Http\Controllers\SistemaModuloController::class, 'actualizar'])->middleware('permiso:seguridad,gestionar_modulos');
             Route::middleware('superadmin')->group(function () {
                 Route::get('/', [AuditoriaController::class, 'index']);
                 Route::get('/estadisticas', [AuditoriaController::class, 'estadisticas']);
@@ -163,10 +166,8 @@ Route::prefix('v1')->group(function () {
                 Route::get('/acciones', [AuditoriaController::class, 'acciones']);
                 Route::post('/test', [AuditoriaController::class, 'test']);
                 Route::get('/logs', [\App\Http\Controllers\LogController::class, '__invoke']);
-                Route::get('/{id}', [AuditoriaController::class, 'show']);
+                Route::get('/{id}', [AuditoriaController::class, 'show'])->whereNumber('id');
             });
-            Route::get('/modulos-sistema', [\App\Http\Controllers\SistemaModuloController::class, 'index'])->middleware('permiso:seguridad,gestionar_modulos');
-            Route::put('/modulos-sistema/{moduloKey}', [\App\Http\Controllers\SistemaModuloController::class, 'actualizar'])->middleware('permiso:seguridad,gestionar_modulos');
         });
 
         // Errores de Sistema (solo superadmin)
