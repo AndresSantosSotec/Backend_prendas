@@ -141,12 +141,14 @@ Route::prefix('v1')->group(function () {
             Route::post('/pwa-invitaciones', [PwaInvitacionController::class, 'store']);
             Route::post('/pwa-invitaciones/{id}/revocar', [PwaInvitacionController::class, 'revocar']);
             Route::put('/pwa-politica', [PwaInvitacionController::class, 'actualizarPolitica']);
+            Route::post('/pwa-politica', [PwaInvitacionController::class, 'actualizarPolitica']);
         });
 
         // Control de Sistema (Suspensión por falta de pago + Usuarios Temporales/Demo — EXCLUSIVO SUPERADMIN)
         Route::middleware('superadmin')->prefix('seguridad')->group(function () {
             Route::get('/control-sistema', [ControlSistemaController::class, 'index']);
             Route::put('/control-sistema/suspension', [ControlSistemaController::class, 'actualizarSuspension']);
+            Route::post('/control-sistema/suspension', [ControlSistemaController::class, 'actualizarSuspension']);
             Route::post('/usuarios-temporales', [ControlSistemaController::class, 'crearUsuarioTemporal']);
             Route::post('/usuarios-temporales/{id}/extender', [ControlSistemaController::class, 'extenderUsuarioTemporal']);
             Route::post('/usuarios-temporales/{id}/desactivar', [ControlSistemaController::class, 'desactivarUsuarioTemporal']);

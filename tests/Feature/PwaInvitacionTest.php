@@ -54,7 +54,7 @@ class PwaInvitacionTest extends TestCase
         $token = $createRes->json('data.token');
         $invId = $createRes->json('data.id');
         $this->assertNotEmpty($token);
-        $this->assertSame("/instalar?token={$token}", $createRes->json('data.ruta_relativa'));
+        $this->assertSame("/?instalar=1&token={$token}", $createRes->json('data.ruta_relativa'));
 
         // En BD se guarda únicamente SHA-256 (nunca el token en texto plano)
         $dbRow = PwaInvitacion::findOrFail($invId);
@@ -96,8 +96,8 @@ class PwaInvitacionTest extends TestCase
         $this->postJson("/api/v1/seguridad/pwa-invitaciones/{$invId2}/revocar")->assertOk();
         $this->getJson("/api/v1/pwa/invitaciones/{$token2}/validar")->assertStatus(410);
 
-        // Activar política Solo App instalada
-        $this->putJson('/api/v1/seguridad/pwa-politica', [
+        // Activar política Solo App instalada vía POST (compatible con LiteSpeed/WAF)
+        $this->postJson('/api/v1/seguridad/pwa-politica', [
             'solo_app_instalada' => true,
         ])->assertOk()->assertJsonPath('data.solo_app_instalada', true);
 

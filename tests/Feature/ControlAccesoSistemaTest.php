@@ -108,6 +108,22 @@ class ControlAccesoSistemaTest extends TestCase
         Sanctum::actingAs($super);
         $this->postJson("/api/v1/seguridad/usuarios-temporales/{$tempId}/desactivar")->assertOk();
         $this->assertFalse($tempUser->fresh()->activo);
+
+        // Crear usuario temporal usando alias legacy ('valuador') -> debe normalizarse a 'tasador'
+        $aliasRole = \App\Models\Security\Role::firstOrCreate(
+            ['slug' => 'tasador'],
+            ['nombre' => 'Valuador / Tasador', 'descripcion' => 'Test', 'es_sistema' => true]
+        );
+        $aliasRes = $this->postJson('/api/v1/seguridad/usuarios-temporales', [
+            'name' => 'Demo Valuador Alias',
+            'rol' => 'valuador',
+            'sucursal_id' => $sucursal->id,
+            'horas_vigencia' => 2,
+        ])->assertStatus(201);
+        $this->assertSame('tasador', $aliasRes->json('data.rol'));
+        $aliasUser = User::findOrFail($aliasRes->json('data.id'));
+        $this->assertSame('tasador', $aliasUser->rol);
+        $this->assertSame($aliasRole->id, $aliasUser->role_id);
     }
 
     public function test_suspension_por_falta_de_pago_bloquea_normales_pero_permite_superadmin(): void
@@ -156,12 +172,21 @@ class ControlAccesoSistemaTest extends TestCase
             ->assertStatus(402)
             ->assertJsonPath('code', 'SYSTEM_SUSPENDED');
 
-        // SuperAdmin sigue teniendo acceso total para reactivar
+        // SuperAdmin sigue teniendo acceso total para reactivar y recibe roles_disponibles sin superadmin
         Sanctum::actingAs($super);
-        $this->getJson('/api/v1/seguridad/control-sistema')->assertOk();
+        $panelRes = $this->getJson('/api/v1/seguridad/control-sistema')->assertOk();
+        $slugsDisponibles = collect($panelRes->json('data.roles_disponibles'))->pluck('slug')->all();
+        $this->assertNotEmpty($slugsDisponibles);
+        $this->assertNotContains('superadmin', $slugsDisponibles);
+
+        // Reactivar vía POST con vence_el vacío ('') y luego probar corte automático por fecha vencida
+        $this->postJson('/api/v1/seguridad/control-sistema/suspension', [
+            'suspendido' => false,
+            'vence_el' => '',
+        ])->assertOk()->assertJsonPath('data.suspendido', false);
 
         // Corte automático por fecha vencida (sistema_vence_el)
-        $this->putJson('/api/v1/seguridad/control-sistema/suspension', [
+        $this->postJson('/api/v1/seguridad/control-sistema/suspension', [
             'suspendido' => false,
             'vence_el' => now()->subDay()->toDateString(),
         ])->assertOk();

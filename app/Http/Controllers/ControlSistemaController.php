@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ConfiguracionSistema;
 use App\Models\Security\Role;
 use App\Models\User;
+use App\Security\PermissionRegistry;
 use App\Services\AuditoriaService;
 use App\Services\Security\ControlAccesoSistemaService;
 use Carbon\Carbon;
@@ -73,11 +74,41 @@ class ControlSistemaController extends Controller
                 ->all();
         }
 
+        $rolesDisponibles = [];
+        if (Schema::hasTable('roles')) {
+            $query = Role::where('slug', '!=', 'superadmin');
+            if (Schema::hasColumn('roles', 'activo')) {
+                $query->where('activo', true);
+            }
+            $rolesDisponibles = $query
+                ->orderBy('nombre')
+                ->get(['slug', 'nombre'])
+                ->map(static fn (Role $r): array => [
+                    'slug' => $r->slug,
+                    'nombre' => $r->nombre,
+                ])
+                ->values()
+                ->all();
+        }
+
+        if ($rolesDisponibles === []) {
+            foreach (PermissionRegistry::rolesSistema() as $slug => $def) {
+                if ($slug === 'superadmin') {
+                    continue;
+                }
+                $rolesDisponibles[] = [
+                    'slug' => $slug,
+                    'nombre' => $def['nombre'],
+                ];
+            }
+        }
+
         return response()->json([
             'success' => true,
             'data' => [
                 'suspension' => $this->control->estadoSuspension(),
                 'usuarios_temporales' => $temporales,
+                'roles_disponibles' => $rolesDisponibles,
             ],
         ]);
     }
@@ -87,7 +118,12 @@ class ControlSistemaController extends Controller
      */
     public function actualizarSuspension(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), [
+        $input = $request->all();
+        if (isset($input['vence_el']) && trim((string) $input['vence_el']) === '') {
+            $input['vence_el'] = null;
+        }
+
+        $validator = Validator::make($input, [
             'suspendido' => 'required|boolean',
             'vence_el' => 'nullable|date_format:Y-m-d',
             'motivo' => 'nullable|string|max:300',
@@ -103,10 +139,10 @@ class ControlSistemaController extends Controller
             ], 422);
         }
 
-        $suspendido = (bool) $request->input('suspendido');
-        $venceEl = trim((string) ($request->input('vence_el') ?? ''));
-        $motivo = trim((string) ($request->input('motivo') ?? ControlAccesoSistemaService::DEFAULT_MOTIVO));
-        $contacto = trim((string) ($request->input('contacto') ?? ''));
+        $suspendido = (bool) ($input['suspendido'] ?? false);
+        $venceEl = trim((string) ($input['vence_el'] ?? ''));
+        $motivo = trim((string) ($input['motivo'] ?? ControlAccesoSistemaService::DEFAULT_MOTIVO));
+        $contacto = trim((string) ($input['contacto'] ?? ''));
 
         ConfiguracionSistema::establecer('sistema_suspendido', $suspendido, 'boolean');
         ConfiguracionSistema::establecer('sistema_vence_el', $venceEl, 'string');
@@ -198,7 +234,14 @@ class ControlSistemaController extends Controller
             ? Carbon::parse((string) $request->input('expira_en'))
             : now()->addHours((int) ($request->input('horas_vigencia') ?: 24));
 
-        $rolSlug = (string) $request->input('rol');
+        $rolSlug = PermissionRegistry::normalizarRolSlug((string) $request->input('rol'));
+        if ($rolSlug === 'superadmin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'No se permite crear usuarios temporales con rol superadmin.',
+                'errors' => ['rol' => ['Rol no permitido para usuarios temporales.']],
+            ], 422);
+        }
         $roleModel = Schema::hasTable('roles') ? Role::where('slug', $rolSlug)->first() : null;
 
         $user = User::create([

@@ -219,7 +219,7 @@ class PwaInvitacionController extends Controller
                 'id' => $invitacion->id,
                 'token' => $tokenPlano,
                 'token_preview' => $invitacion->token_preview,
-                'ruta_relativa' => "/instalar?token={$tokenPlano}",
+                'ruta_relativa' => "/?instalar=1&token={$tokenPlano}",
                 'expira_en' => $invitacion->expira_en?->toISOString(),
                 'max_usos' => $invitacion->max_usos,
                 'etiqueta' => $invitacion->etiqueta,
