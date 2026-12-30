@@ -33,6 +33,10 @@ class PermisosVerificarCommand extends Command
         'api/ping',
         'api/version',
         'api/v1/auth/login',
+        'api/v1/pwa/politica',
+        'api/v1/pwa/invitaciones/{token}/validar',
+        'api/v1/pwa/invitaciones/{token}/consumir',
+        'api/v1/sistema/estado-publico',
     ];
 
     /**

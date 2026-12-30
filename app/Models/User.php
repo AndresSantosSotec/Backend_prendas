@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\HasApiTokens;
 use App\Models\CajaAperturaCierre;
 use App\Traits\Auditable;
@@ -49,6 +50,11 @@ class User extends Authenticatable
         'last_login_at',
         'password_changed_at',
         'force_password_change',
+        'es_temporal',
+        'expira_en',
+        'auto_eliminar_al_expirar',
+        'motivo_temporal',
+        'expirado_en',
     ];
 
     /**
@@ -78,7 +84,39 @@ class User extends Authenticatable
             'last_login_at' => 'datetime',
             'password_changed_at' => 'datetime',
             'force_password_change' => 'boolean',
+            'es_temporal' => 'boolean',
+            'expira_en' => 'datetime',
+            'auto_eliminar_al_expirar' => 'boolean',
+            'expirado_en' => 'datetime',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (User $user): void {
+            static $tieneCamposTemp = null;
+            if ($tieneCamposTemp === null) {
+                $tieneCamposTemp = Schema::hasColumn('users', 'es_temporal');
+            }
+            if (!$tieneCamposTemp) {
+                unset(
+                    $user->es_temporal,
+                    $user->expira_en,
+                    $user->auto_eliminar_al_expirar,
+                    $user->motivo_temporal,
+                    $user->expirado_en
+                );
+            }
+        });
+    }
+
+    public function estaExpirado(): bool
+    {
+        if (!$this->es_temporal || $this->expira_en === null) {
+            return false;
+        }
+
+        return $this->expira_en->isPast();
     }
 
     /**

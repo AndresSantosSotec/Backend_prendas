@@ -10,6 +10,8 @@ use App\Http\Controllers\GeoNamesController;
 use App\Http\Controllers\CategoriaProductoController;
 use App\Http\Controllers\PlanInteresCategoriaController;
 use App\Http\Controllers\MotorCreditosController;
+use App\Http\Controllers\PwaInvitacionController;
+use App\Http\Controllers\ControlSistemaController;
 use App\Http\Controllers\CreditoPrendarioController;
 use App\Http\Controllers\BovedaController;
 use App\Http\Controllers\PrendaController;
@@ -94,14 +96,18 @@ use Illuminate\Support\Facades\DB;
     })->middleware(['auth:sanctum', 'superadmin']);
 
 Route::prefix('v1')->group(function () {
-    // 🔒 Rutas públicas de autenticación con rate limiting ampliado (permite PWA y reconexiones)
+    // 🔒 Rutas públicas de autenticación y portal de instalación PWA con rate limiting
     Route::middleware('throttle:60,1')->group(function () {
         Route::post('/auth/login', [AuthController::class, 'login']);
+        Route::get('/pwa/politica', [PwaInvitacionController::class, 'politica']);
+        Route::get('/pwa/invitaciones/{token}/validar', [PwaInvitacionController::class, 'validar']);
+        Route::post('/pwa/invitaciones/{token}/consumir', [PwaInvitacionController::class, 'consumir']);
+        Route::get('/sistema/estado-publico', [ControlSistemaController::class, 'estadoPublico']);
     });
 
 
-    // Rutas protegidas
-    Route::middleware('auth:sanctum')->group(function () {
+    // Rutas protegidas (incluye candado de usuarios temporales y suspensión por falta de pago)
+    Route::middleware(['auth:sanctum', 'acceso.sistema'])->group(function () {
         // Dashboard
         Route::middleware('permiso:dashboard')->group(function () {
             Route::get('/dashboard', [DashboardController::class, 'index']);
@@ -128,6 +134,23 @@ Route::prefix('v1')->group(function () {
         // Biometría desactivada temporalmente (sin lector USB en producción)
         // Route::get('/biometria/estado', [\App\Http\Controllers\Operativos\OperativosController::class, 'estadoBiometria']);
         // Route::post('/biometria/configurar', [\App\Http\Controllers\Operativos\OperativosController::class, 'configurarBiometria']);
+
+        // Enlaces protegidos de instalación PWA (delegable vía seguridad.gestionar_modulos)
+        Route::middleware('permiso:seguridad,gestionar_modulos')->prefix('seguridad')->group(function () {
+            Route::get('/pwa-invitaciones', [PwaInvitacionController::class, 'index']);
+            Route::post('/pwa-invitaciones', [PwaInvitacionController::class, 'store']);
+            Route::post('/pwa-invitaciones/{id}/revocar', [PwaInvitacionController::class, 'revocar']);
+            Route::put('/pwa-politica', [PwaInvitacionController::class, 'actualizarPolitica']);
+        });
+
+        // Control de Sistema (Suspensión por falta de pago + Usuarios Temporales/Demo — EXCLUSIVO SUPERADMIN)
+        Route::middleware('superadmin')->prefix('seguridad')->group(function () {
+            Route::get('/control-sistema', [ControlSistemaController::class, 'index']);
+            Route::put('/control-sistema/suspension', [ControlSistemaController::class, 'actualizarSuspension']);
+            Route::post('/usuarios-temporales', [ControlSistemaController::class, 'crearUsuarioTemporal']);
+            Route::post('/usuarios-temporales/{id}/extender', [ControlSistemaController::class, 'extenderUsuarioTemporal']);
+            Route::post('/usuarios-temporales/{id}/desactivar', [ControlSistemaController::class, 'desactivarUsuarioTemporal']);
+        });
 
         // Auditoría (solo superadmin - sin scope de sucursal; modulos-sistema delegable vía seguridad.gestionar_modulos)
         Route::prefix('auditoria')->group(function () {

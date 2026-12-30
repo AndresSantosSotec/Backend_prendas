@@ -33,6 +33,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'periodo.abierto' => \App\Http\Middleware\CheckPeriodoContableAbierto::class,
             'modulo' => \App\Http\Middleware\CheckModuloActivo::class,
             'permiso' => \App\Http\Middleware\CheckModulePermission::class,
+            'acceso.sistema' => \App\Http\Middleware\CheckUserAndSystemAccess::class,
         ]);
 
         $middleware->validateCsrfTokens(except: [

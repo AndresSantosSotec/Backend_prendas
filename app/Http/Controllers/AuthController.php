@@ -95,6 +95,29 @@ class AuthController extends Controller
             ], 401);
         }
 
+        // Verificar si el usuario está activo (antes de usuarios temporales)
+        if ($user->rol !== 'superadmin') {
+            $control = app(\App\Services\Security\ControlAccesoSistemaService::class);
+            if ($control->procesarExpiracionUsuario($user)) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'USER_EXPIRED',
+                    'message' => 'Tu acceso temporal de prueba ha expirado. Contacta al administrador.',
+                ], 403);
+            }
+
+            $suspension = $control->estadoSuspension();
+            if ($suspension['suspendido']) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'SYSTEM_SUSPENDED',
+                    'message' => $suspension['motivo'],
+                    'contacto' => $suspension['contacto'],
+                    'vence_el' => $suspension['vence_el'],
+                ], 402);
+            }
+        }
+
         // Verificar si el usuario está activo
         if (!$user->activo) {
             Log::warning('Intento de login de usuario inactivo', [
@@ -114,9 +137,13 @@ class AuthController extends Controller
         // Registrar login en auditoría
         AuditoriaService::logLogin($user);
 
-        // Crear token de autenticación (Sanctum) con nombre identificador
+        // Crear token de autenticación (Sanctum) con expiración acotada para usuarios temporales
         $tokenName = 'auth-token-' . now()->timestamp;
-        $token = $user->createToken($tokenName, ['*'], now()->addHours(24))->plainTextToken;
+        $expiracionToken = now()->addHours(24);
+        if ($user->es_temporal && $user->expira_en !== null && $user->expira_en->lessThan($expiracionToken)) {
+            $expiracionToken = $user->expira_en;
+        }
+        $token = $user->createToken($tokenName, ['*'], $expiracionToken)->plainTextToken;
 
         $response = [
             'success' => true,
