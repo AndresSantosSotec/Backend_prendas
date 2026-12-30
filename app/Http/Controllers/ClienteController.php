@@ -366,68 +366,8 @@ class ClienteController extends Controller
             'primer_credito' => $creditos->min('fecha_solicitud')?->format('Y-m-d'),
         ];
 
-        // Comportamiento de pago (Credit Score Simple)
-        $movimientosPago = \App\Models\CreditoMovimiento::whereIn('credito_prendario_id', $creditos->pluck('id'))
-            ->where('tipo_movimiento', '!=', 'desembolso')
-            ->get();
-
-        $pagosPuntuales = 0;
-        $pagosTotal = $movimientosPago->count();
-
-        // Calcular puntualidad - considera pagos a tiempo O adelantados
-        foreach ($movimientosPago as $mov) {
-            $cuota = \App\Models\CreditoPlanPago::find($mov->cuota_id);
-            if ($cuota) {
-                // Pago puntual = hecho antes o el mismo día del vencimiento
-                if ($mov->fecha_movimiento <= $cuota->fecha_vencimiento) {
-                    $pagosPuntuales++;
-                }
-            }
-        }
-
-        $tasaPuntualidad = $pagosTotal > 0 ? ($pagosPuntuales / $pagosTotal) * 100 : null;
-
-        $comportamiento = [
-            'pagos_puntuales' => $pagosPuntuales,
-            'pagos_total' => $pagosTotal,
-            'tasa_puntualidad' => $tasaPuntualidad,
-            'comportamiento' => 'SIN DATOS',
-        ];
-
-        if ($tasaPuntualidad !== null) {
-            if ($tasaPuntualidad >= 90) {
-                $comportamiento['comportamiento'] = 'Puntual';
-            } elseif ($tasaPuntualidad >= 70) {
-                $comportamiento['comportamiento'] = 'Regular';
-            } else {
-                $comportamiento['comportamiento'] = 'Moroso';
-            }
-        }
-
-        // Score de riesgo
-        $score = [
-            'puntos' => 100,
-            'nivel' => 'Excelente',
-            'color' => 'green',
-        ];
-
-        if ($stats['vencidos'] > 0) {
-            $score['puntos'] -= ($stats['vencidos'] * 20);
-        }
-
-        // Penalización por mora activa
-        $creditosMora = $creditos->where('estado', 'en_mora')->count();
-        if ($creditosMora > 0) {
-            $score['puntos'] -= ($creditosMora * 10);
-        }
-
-        if ($score['puntos'] < 40) {
-            $score['nivel'] = 'Riesgoso';
-            $score['color'] = 'red';
-        } elseif ($score['puntos'] < 70) {
-            $score['nivel'] = 'Regular';
-            $score['color'] = 'orange';
-        }
+        // Comportamiento de pago y calificación de riesgo (helper reutilizable sin N+1)
+        $comportamientoYRiesgo = $this->calcularComportamientoYRiesgo($creditos, $stats);
 
         // Añadir saldo_pendiente_actual a stats
         $stats['saldo_pendiente_actual'] = $stats['saldo_actual_total'];
@@ -437,7 +377,7 @@ class ClienteController extends Controller
             'data' => [
                 'cliente' => $this->formatCliente($cliente),
                 'stats' => $stats, // Cambiar de resumen_financiero a stats
-                'comportamiento' => array_merge($comportamiento, $score),
+                'comportamiento' => $comportamientoYRiesgo,
                 'creditos_recientes' => $creditos->sortByDesc('fecha_solicitud')->take(5)->map(function($c) {
                     return [
                         'id' => (string) $c->id,
@@ -477,68 +417,13 @@ class ClienteController extends Controller
                 }),
             ];
 
-            // Comportamiento de pago
-            $movimientosPago = \App\Models\CreditoMovimiento::whereIn('credito_prendario_id', $creditos->pluck('id'))
-                ->where('tipo_movimiento', '!=', 'desembolso')
-                ->get();
-
-            $pagosPuntuales = 0;
-            $pagosTotal = $movimientosPago->count();
-
-            foreach ($movimientosPago as $mov) {
-                $cuota = \App\Models\CreditoPlanPago::find($mov->cuota_id);
-                if ($cuota && $mov->fecha_movimiento <= $cuota->fecha_vencimiento) {
-                    $pagosPuntuales++;
-                }
-            }
-
-            $tasaPuntualidad = $pagosTotal > 0 ? ($pagosPuntuales / $pagosTotal) * 100 : null;
-
-            $comportamiento = [
-                'pagos_puntuales' => $pagosPuntuales,
-                'pagos_total' => $pagosTotal,
-                'tasa_puntualidad' => $tasaPuntualidad,
-                'comportamiento' => 'SIN DATOS',
-            ];
-
-            if ($tasaPuntualidad !== null) {
-                if ($tasaPuntualidad >= 90) {
-                    $comportamiento['comportamiento'] = 'Puntual';
-                } elseif ($tasaPuntualidad >= 70) {
-                    $comportamiento['comportamiento'] = 'Regular';
-                } else {
-                    $comportamiento['comportamiento'] = 'Moroso';
-                }
-            }
-
-            // Score de riesgo
-            $score = [
-                'puntos' => 100,
-                'nivel' => 'Excelente',
-                'color' => 'green',
-            ];
-
-            if ($stats['vencidos'] > 0) {
-                $score['puntos'] -= ($stats['vencidos'] * 20);
-            }
-
-            $creditosMora = $creditos->where('estado', 'en_mora')->count();
-            if ($creditosMora > 0) {
-                $score['puntos'] -= ($creditosMora * 10);
-            }
-
-            if ($score['puntos'] < 40) {
-                $score['nivel'] = 'Riesgoso';
-                $score['color'] = 'red';
-            } elseif ($score['puntos'] < 70) {
-                $score['nivel'] = 'Regular';
-                $score['color'] = 'orange';
-            }
+            // Comportamiento de pago y calificación de riesgo (helper reutilizable sin N+1)
+            $comportamientoYRiesgo = $this->calcularComportamientoYRiesgo($creditos, $stats);
 
             $data = [
                 'cliente' => $cliente,
                 'stats' => $stats,
-                'comportamiento' => array_merge($comportamiento, $score),
+                'comportamiento' => $comportamientoYRiesgo,
                 'creditos_activos' => $creditos->where('estado', '!=', 'liquidado')->where('eliminado', false)->sortByDesc('fecha_solicitud')->take(10),
                 'creditos_liquidados' => $creditos->where('estado', 'liquidado')->sortByDesc('fecha_solicitud')->take(5),
                 'fechaGeneracion' => now()->format('d/m/Y H:i:s'),
@@ -938,6 +823,142 @@ class ClienteController extends Controller
                     ];
                 })->values()->all()
                 : [],
+        ];
+    }
+
+    /**
+     * Calcula métricas de puntualidad y calificación integral de riesgo del cliente.
+     * Reutilizado por fichaCliente() y descargarFichaCliente().
+     */
+    private function calcularComportamientoYRiesgo($creditos, array $stats): array
+    {
+        $creditoIds = $creditos->pluck('id')->filter()->values();
+        $totalHistorial = (int) ($stats['total_historial'] ?? $creditos->count());
+        $vencidos = (int) ($stats['vencidos'] ?? $creditos->where('estado', 'vencido')->count());
+        $liquidados = (int) ($stats['liquidados'] ?? $creditos->where('estado', 'liquidado')->count());
+        $enMora = (int) $creditos->where('estado', 'en_mora')->count();
+        $rematados = (int) $creditos->whereIn('estado', ['rematado', 'en_remate'])->count();
+        $maxDiasMora = (int) ($creditos->max('dias_mora') ?? 0);
+
+        $movimientosPago = $creditoIds->isNotEmpty()
+            ? \App\Models\CreditoMovimiento::whereIn('credito_prendario_id', $creditoIds)
+                ->where('tipo_movimiento', '!=', 'desembolso')
+                ->where(function ($q) {
+                    $q->whereNull('estado')
+                        ->orWhereNotIn('estado', ['anulado', 'reversado']);
+                })
+                ->get(['id', 'credito_prendario_id', 'cuota_id', 'fecha_movimiento', 'mora'])
+            : collect();
+
+        $cuotaIds = $movimientosPago->pluck('cuota_id')->filter()->unique()->values();
+        $cuotasMap = $cuotaIds->isNotEmpty()
+            ? \App\Models\CreditoPlanPago::whereIn('id', $cuotaIds)->get(['id', 'fecha_vencimiento'])->keyBy('id')
+            : collect();
+
+        $pagosTotal = $movimientosPago->count();
+        $pagosPuntuales = 0;
+
+        foreach ($movimientosPago as $mov) {
+            if ($mov->cuota_id && $cuotasMap->has($mov->cuota_id)) {
+                $cuota = $cuotasMap->get($mov->cuota_id);
+                if ($mov->fecha_movimiento && $cuota->fecha_vencimiento && $mov->fecha_movimiento <= $cuota->fecha_vencimiento) {
+                    $pagosPuntuales++;
+                }
+            } elseif (((float) ($mov->mora ?? 0)) <= 0) {
+                $pagosPuntuales++;
+            }
+        }
+
+        $tasaPuntualidad = $pagosTotal > 0 ? round(($pagosPuntuales / $pagosTotal) * 100, 1) : null;
+
+        // 1. Sin créditos registrados
+        if ($totalHistorial === 0) {
+            return [
+                'pagos_puntuales' => 0,
+                'pagos_total' => 0,
+                'tasa_puntualidad' => null,
+                'comportamiento' => 'Cliente Nuevo',
+                'puntos' => null,
+                'nivel' => 'Sin Historial',
+                'color' => 'slate',
+                'resumen' => 'Sin créditos registrados aún',
+            ];
+        }
+
+        // 2. Crédito(s) vigente(s) al día sin pagos registrados aún
+        if ($pagosTotal === 0 && $vencidos === 0 && $enMora === 0 && $rematados === 0) {
+            return [
+                'pagos_puntuales' => 0,
+                'pagos_total' => 0,
+                'tasa_puntualidad' => null,
+                'comportamiento' => 'Al Día (Nuevo)',
+                'puntos' => 85,
+                'nivel' => 'Riesgo Bajo',
+                'color' => 'blue',
+                'resumen' => 'Crédito vigente sin atrasos · Pendiente de primer pago',
+            ];
+        }
+
+        // 3. Con historial evaluable (pagos o atrasos/mora/remates)
+        $puntos = 100.0;
+        if ($tasaPuntualidad !== null) {
+            $puntos -= round((100 - $tasaPuntualidad) * 0.4);
+        }
+        $puntos -= ($vencidos * 20);
+        $puntos -= ($enMora * 15);
+        $puntos -= ($rematados * 25);
+        $puntos -= min(20, intdiv($maxDiasMora, 5) * 2);
+        $puntos += min(10, $liquidados * 3);
+
+        $puntosFinal = max(0, min(100, (int) round($puntos)));
+
+        if ($puntosFinal >= 85) {
+            $nivel = 'Riesgo Bajo';
+            $etiqueta = 'Excelente';
+            $color = 'emerald';
+        } elseif ($puntosFinal >= 70) {
+            $nivel = 'Riesgo Moderado';
+            $etiqueta = 'Bueno';
+            $color = 'blue';
+        } elseif ($puntosFinal >= 50) {
+            $nivel = 'Riesgo Medio';
+            $etiqueta = 'Regular';
+            $color = 'amber';
+        } else {
+            $nivel = 'Riesgo Alto';
+            $etiqueta = 'Moroso';
+            $color = 'red';
+        }
+
+        $partesResumen = [];
+        if ($tasaPuntualidad !== null) {
+            $partesResumen[] = round($tasaPuntualidad) . '% pagos a tiempo';
+        }
+        if ($liquidados > 0) {
+            $partesResumen[] = $liquidados . ($liquidados === 1 ? ' liquidado' : ' liquidados');
+        }
+        if ($vencidos > 0) {
+            $partesResumen[] = $vencidos . ($vencidos === 1 ? ' vencido' : ' vencidos');
+        }
+        if ($enMora > 0) {
+            $partesResumen[] = $enMora . ' en mora';
+        }
+        if ($maxDiasMora > 0) {
+            $partesResumen[] = $maxDiasMora . ' días mora máx.';
+        }
+        if ($rematados > 0) {
+            $partesResumen[] = $rematados . ($rematados === 1 ? ' rematado' : ' rematados');
+        }
+
+        return [
+            'pagos_puntuales' => $pagosPuntuales,
+            'pagos_total' => $pagosTotal,
+            'tasa_puntualidad' => $tasaPuntualidad,
+            'comportamiento' => $etiqueta,
+            'puntos' => $puntosFinal,
+            'nivel' => $nivel,
+            'color' => $color,
+            'resumen' => !empty($partesResumen) ? implode(' · ', $partesResumen) : 'Historial al día',
         ];
     }
 

@@ -154,7 +154,7 @@ class SeguridadPermisosController extends Controller
             }
 
             AuditoriaService::log(
-                modulo: 'usuarios',
+                modulo: 'seguridad',
                 accion: 'crear_rol',
                 tabla: 'roles',
                 registroId: (string) $role->id,
@@ -227,7 +227,7 @@ class SeguridadPermisosController extends Controller
         $role->refresh()->load('permisos');
 
         AuditoriaService::log(
-            modulo: 'usuarios',
+            modulo: 'seguridad',
             accion: 'actualizar_rol',
             tabla: 'roles',
             registroId: (string) $role->id,
@@ -294,7 +294,7 @@ class SeguridadPermisosController extends Controller
         $despues = RolPermiso::where('role_id', $role->id)->pluck('nivel', 'permiso_key')->all();
 
         AuditoriaService::log(
-            modulo: 'usuarios',
+            modulo: 'seguridad',
             accion: 'restaurar_plantilla_rol',
             tabla: 'roles',
             registroId: (string) $role->id,
@@ -336,7 +336,7 @@ class SeguridadPermisosController extends Controller
         $this->resolver->invalidarTodos(false);
 
         AuditoriaService::log(
-            modulo: 'usuarios',
+            modulo: 'seguridad',
             accion: 'eliminar_rol',
             tabla: 'roles',
             registroId: (string) $id,
@@ -466,7 +466,7 @@ class SeguridadPermisosController extends Controller
         $this->resolver->invalidarUsuario($user->id);
 
         AuditoriaService::log(
-            modulo: 'usuarios',
+            modulo: 'seguridad',
             accion: 'cambiar_rol',
             tabla: 'users',
             registroId: (string) $user->id,
@@ -551,7 +551,7 @@ class SeguridadPermisosController extends Controller
         $despues = UsuarioPermisoOverride::where('user_id', $user->id)->get()->toArray();
 
         AuditoriaService::log(
-            modulo: 'usuarios',
+            modulo: 'seguridad',
             accion: 'actualizar_overrides',
             tabla: 'usuario_permisos_override',
             registroId: (string) $user->id,
@@ -661,7 +661,7 @@ class SeguridadPermisosController extends Controller
         }
 
         AuditoriaService::log(
-            modulo: 'usuarios',
+            modulo: 'seguridad',
             accion: 'actualizar_permisos_datos',
             tabla: 'permisos_datos',
             registroId: (string) $user->id,

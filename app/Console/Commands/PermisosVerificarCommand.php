@@ -47,6 +47,21 @@ class PermisosVerificarCommand extends Command
         'api/v1/auth/refresh-token',
         'api/v1/auth/cambiar-sucursal',
         'api/v1/modulos-activos',
+        'api/v1/sucursales/activas',
+    ];
+
+    /**
+     * Prefijos utilitarios autenticados disponibles para cualquier usuario de la instancia.
+     */
+    private const AUTH_SELF_PREFIXES = [
+        'api/v1/notificaciones',
+        'api/v1/contabilidad/notificaciones',
+        'api/v1/biometria',
+        'api/v1/geonames',
+        'api/v1/imagenes',
+        'api/v1/chatbot',
+        'api/v1/codigos-prereservados',
+        'api/v1/denominaciones',
     ];
 
     /**
@@ -145,6 +160,21 @@ class PermisosVerificarCommand extends Command
         return self::SUCCESS;
     }
 
+    private function esRutaAutoServicio(string $uri): bool
+    {
+        if (in_array($uri, self::AUTH_SELF_WHITELIST, true)) {
+            return true;
+        }
+
+        foreach (self::AUTH_SELF_PREFIXES as $prefix) {
+            if ($uri === $prefix || str_starts_with($uri, $prefix . '/')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @param array<string, mixed> $catalogo
      * @param array<string, bool> $modulosValidos
@@ -216,7 +246,7 @@ class PermisosVerificarCommand extends Command
                 continue;
             }
 
-            if (!$tieneProteccionAcceso && !in_array($uri, self::AUTH_SELF_WHITELIST, true)) {
+            if (!$tieneProteccionAcceso && !$this->esRutaAutoServicio($uri)) {
                 $resumen['rutas_sin_permiso']++;
                 $item = [
                     'tipo' => 'ruta_sin_permiso',

@@ -21,7 +21,6 @@ class AuditLog
         'api/v1/BD',
         'api/ping',
         'sanctum/csrf-cookie',
-        'api/v1/auditoria', // No auditar consultas de auditoría
     ];
 
     /**
@@ -80,6 +79,11 @@ class AuditLog
             if (str_starts_with($path, $route) || str_contains($path, $route)) {
                 return false;
             }
+        }
+
+        // Excluir únicamente consultas GET de auditoría (permitir auditar mutaciones como PUT /auditoria/modulos-sistema/*)
+        if ($method === 'GET' && str_starts_with($path, 'api/v1/auditoria')) {
+            return false;
         }
 
         // Siempre auditar métodos que cambian datos
@@ -196,32 +200,62 @@ class AuditLog
         $cleanPath = preg_replace('/^api\/v1\//', '', $path);
         $segmentos = explode('/', $cleanPath);
         $recurso = $segmentos[0] ?? 'sistema';
+        $subRecurso = $segmentos[1] ?? '';
 
         // Mapeo de módulos
         $modulosMap = [
             'auth' => 'autenticacion',
             'usuarios' => 'usuarios',
+            'seguridad' => 'seguridad',
             'clientes' => 'clientes',
             'creditos-prendarios' => 'creditos',
+            'creditos' => 'creditos',
+            'refrendos' => 'refrendos',
+            'simulador' => 'simulador',
             'prendas' => 'prendas',
+            'transferencias-prendas' => 'transferencias',
             'ventas' => 'ventas',
             'compras' => 'compras',
+            'cotizaciones' => 'cotizaciones',
             'bovedas' => 'boveda',
+            'boveda' => 'boveda',
             'bovedas-movimientos' => 'boveda',
             'caja' => 'caja',
+            'cajas' => 'caja',
+            'cash-registers' => 'caja',
             'recibos' => 'recibos',
             'categorias-productos' => 'categorias',
+            'planes-interes' => 'planes_interes',
             'sucursales' => 'sucursales',
             'gastos' => 'gastos',
+            'otros-gastos' => 'otros_gastos',
             'reportes' => 'reportes',
             'dashboard' => 'dashboard',
             'permisos' => 'permisos',
+            'cumplimiento' => 'cumplimiento',
+            'metas' => 'metas',
+            'migraciones' => 'migracion',
+            'tickets-internos' => 'tickets',
+            'configuraciones-sistema' => 'configuraciones',
             'codigos-prereservados' => 'codigos',
             'geonames' => 'geonames',
             'chatbot' => 'chatbot',
         ];
 
-        $modulo = $modulosMap[$recurso] ?? $recurso;
+        if ($recurso === 'contabilidad') {
+            $modulo = match ($subRecurso) {
+                'bancos-operacion', 'bancos' => 'bancos',
+                'compras-operativas' => 'compras_operativas',
+                'proveedores' => 'proveedores',
+                'activos-fijos' => 'activos_fijos',
+                'nominas' => 'nominas',
+                default => 'contabilidad',
+            };
+        } elseif ($recurso === 'auditoria' && $subRecurso === 'modulos-sistema') {
+            $modulo = 'seguridad';
+        } else {
+            $modulo = $modulosMap[$recurso] ?? $recurso;
+        }
 
         // Determinar acción según método y path
         $accion = match ($method) {
@@ -268,6 +302,17 @@ class AuditLog
             'restaurar' => 'restaurar',
             'abrir' => 'apertura',
             'cerrar' => 'cierre',
+            'conciliar' => 'conciliar',
+            'depreciar' => 'depreciar',
+            'reimprimir' => 'reimprimir',
+            'reponer' => 'reponer',
+            'abonar' => 'abonar',
+            'reestructurar' => 'reestructurar',
+            'baja' => 'baja',
+            'importar' => 'importar',
+            'fel' => 'fel',
+            'compensacion' => 'compensacion',
+            'transferir' => 'transferir',
         ];
 
         foreach ($acciones as $patern => $accion) {
@@ -304,21 +349,50 @@ class AuditLog
         $cleanPath = preg_replace('/^api\/v1\//', '', $path);
         $segmentos = explode('/', $cleanPath);
         $recurso = $segmentos[0] ?? null;
+        $subRecurso = $segmentos[1] ?? '';
+        $tercerSegmento = $segmentos[2] ?? '';
+
+        if ($recurso === 'seguridad' && $subRecurso === 'roles') {
+            return 'roles';
+        }
+        if ($recurso === 'auditoria' && $subRecurso === 'modulos-sistema') {
+            return 'sistema_modulos';
+        }
+        if ($recurso === 'contabilidad') {
+            return match ($subRecurso) {
+                'diario' => 'ctb_diario',
+                'proveedores' => 'proveedores',
+                'compras-operativas' => 'compras_operativas',
+                'bancos-operacion' => match ($tercerSegmento) {
+                    'cuentas' => 'ctb_bancos',
+                    'cheques', 'movimientos' => 'banco_movimientos',
+                    default => null,
+                },
+                'activos-fijos' => $tercerSegmento === 'activos' ? 'af_activos' : null,
+                'nominas' => $tercerSegmento === 'empleados' ? 'nom_empleados' : null,
+                default => null,
+            };
+        }
 
         $tablasMap = [
             'usuarios' => 'users',
             'clientes' => 'clientes',
             'creditos-prendarios' => 'creditos_prendarios',
             'prendas' => 'prendas',
+            'transferencias-prendas' => 'transferencia_prendas',
             'ventas' => 'ventas',
             'compras' => 'compras',
+            'cotizaciones' => 'cotizaciones',
             'bovedas' => 'bovedas',
             'bovedas-movimientos' => 'boveda_movimientos',
             'caja' => 'caja_apertura_cierres',
+            'cajas' => 'caja_apertura_cierres',
             'recibos' => 'recibos',
             'categorias-productos' => 'categoria_productos',
+            'planes-interes' => 'planes_interes_categoria',
             'sucursales' => 'sucursales',
             'gastos' => 'gastos',
+            'otros-gastos' => 'otros_gastos',
         ];
 
         return $tablasMap[$recurso] ?? null;

@@ -102,9 +102,11 @@ Route::prefix('v1')->group(function () {
     // Rutas protegidas
     Route::middleware('auth:sanctum')->group(function () {
         // Dashboard
-        Route::get('/dashboard', [DashboardController::class, 'index']);
-        Route::get('/dashboard/graficas', [DashboardController::class, 'graficas']);
-        Route::get('/dashboard/alertas', [DashboardController::class, 'alertas']);
+        Route::middleware('permiso:dashboard')->group(function () {
+            Route::get('/dashboard', [DashboardController::class, 'index']);
+            Route::get('/dashboard/graficas', [DashboardController::class, 'graficas']);
+            Route::get('/dashboard/alertas', [DashboardController::class, 'alertas']);
+        });
         Route::get('/modulos-activos', [\App\Http\Controllers\SistemaModuloController::class, 'activos']);
 
         // Autenticación (sin scope de sucursal)
@@ -125,21 +127,23 @@ Route::prefix('v1')->group(function () {
         Route::get('/biometria/estado', [\App\Http\Controllers\Operativos\OperativosController::class, 'estadoBiometria']);
         Route::post('/biometria/configurar', [\App\Http\Controllers\Operativos\OperativosController::class, 'configurarBiometria']);
 
-        // Auditoría (solo superadmin - sin scope de sucursal)
+        // Auditoría (solo superadmin - sin scope de sucursal; modulos-sistema delegable vía seguridad.gestionar_modulos)
         Route::prefix('auditoria')->group(function () {
-            Route::get('/', [AuditoriaController::class, 'index']);
-            Route::get('/estadisticas', [AuditoriaController::class, 'estadisticas']);
-            Route::get('/modulos', [AuditoriaController::class, 'modulos']);
-            Route::get('/acciones', [AuditoriaController::class, 'acciones']);
+            Route::middleware('superadmin')->group(function () {
+                Route::get('/', [AuditoriaController::class, 'index']);
+                Route::get('/estadisticas', [AuditoriaController::class, 'estadisticas']);
+                Route::get('/modulos', [AuditoriaController::class, 'modulos']);
+                Route::get('/acciones', [AuditoriaController::class, 'acciones']);
+                Route::post('/test', [AuditoriaController::class, 'test']);
+                Route::get('/logs', [\App\Http\Controllers\LogController::class, '__invoke']);
+                Route::get('/{id}', [AuditoriaController::class, 'show']);
+            });
             Route::get('/modulos-sistema', [\App\Http\Controllers\SistemaModuloController::class, 'index'])->middleware('permiso:seguridad,gestionar_modulos');
             Route::put('/modulos-sistema/{moduloKey}', [\App\Http\Controllers\SistemaModuloController::class, 'actualizar'])->middleware('permiso:seguridad,gestionar_modulos');
-            Route::post('/test', [AuditoriaController::class, 'test']);
-            Route::get('/logs', [\App\Http\Controllers\LogController::class, '__invoke']);
-            Route::get('/{id}', [AuditoriaController::class, 'show']);
         });
 
         // Errores de Sistema (solo superadmin)
-        Route::prefix('system-errors')->group(function () {
+        Route::prefix('system-errors')->middleware('superadmin')->group(function () {
             Route::get('/', [\App\Http\Controllers\SystemErrorController::class, 'index']);
             Route::get('/{id}', [\App\Http\Controllers\SystemErrorController::class, 'show']);
             Route::post('/clear', [\App\Http\Controllers\SystemErrorController::class, 'clear']);
@@ -154,21 +158,25 @@ Route::prefix('v1')->group(function () {
             Route::put('/', [ConfiguracionSistemaController::class, 'update']);
         });
 
-        // Sucursales (sin scope - el superadmin gestiona todas las sucursales)
-        Route::get('/sucursales', [SucursalController::class, 'index']);
+        // Sucursales (sin scope - /activas libre para selectores autenticados)
         Route::get('/sucursales/activas', [SucursalController::class, 'activas']);
-        Route::get('/sucursales/{id}', [SucursalController::class, 'show']);
-        Route::post('/sucursales', [SucursalController::class, 'store']);
-        Route::put('/sucursales/{id}', [SucursalController::class, 'update']);
-        Route::delete('/sucursales/{id}', [SucursalController::class, 'destroy']);
-        Route::post('/sucursales/{id}/toggle-activa', [SucursalController::class, 'toggleActiva']);
+        Route::middleware('permiso:sucursales')->group(function () {
+            Route::get('/sucursales', [SucursalController::class, 'index']);
+            Route::get('/sucursales/{id}', [SucursalController::class, 'show']);
+            Route::post('/sucursales', [SucursalController::class, 'store']);
+            Route::put('/sucursales/{id}', [SucursalController::class, 'update']);
+            Route::delete('/sucursales/{id}', [SucursalController::class, 'destroy']);
+            Route::post('/sucursales/{id}/toggle-activa', [SucursalController::class, 'toggleActiva']);
+        });
 
         // Permisos (sin scope de sucursal — legacy compatible)
-        Route::get('/permisos', [PermissionController::class, 'index']);
-        Route::get('/permisos/rol/{rol}', [PermissionController::class, 'getRolePermissions']);
-        Route::get('/usuarios/{id}/permisos', [PermissionController::class, 'getUserPermissions']);
-        Route::put('/usuarios/{id}/permisos', [PermissionController::class, 'updateUserPermissions']);
-        Route::post('/usuarios/{id}/permisos/reset', [PermissionController::class, 'resetToDefault']);
+        Route::middleware('permiso:usuarios,asignar_permisos')->group(function () {
+            Route::get('/permisos', [PermissionController::class, 'index']);
+            Route::get('/permisos/rol/{rol}', [PermissionController::class, 'getRolePermissions']);
+            Route::get('/usuarios/{id}/permisos', [PermissionController::class, 'getUserPermissions']);
+            Route::put('/usuarios/{id}/permisos', [PermissionController::class, 'updateUserPermissions']);
+            Route::post('/usuarios/{id}/permisos/reset', [PermissionController::class, 'resetToDefault']);
+        });
 
         // Seguridad Integral Consolidada (por defecto solo superadmin; delegable vía permisos seguridad.*)
         Route::prefix('seguridad')->group(function () {
@@ -192,55 +200,62 @@ Route::prefix('v1')->group(function () {
         // 🏢 RUTAS CON SCOPE DE SUCURSAL (todas las operaciones CRUD normales)
         Route::middleware('sucursal.scope')->group(function () {
             // Usuarios
-            Route::get('/usuarios', [UserController::class, 'index']);
-            Route::get('/usuarios/{id}', [UserController::class, 'show']);
-            Route::post('/usuarios', [UserController::class, 'store']);
-            Route::put('/usuarios/{id}', [UserController::class, 'update']);
-            Route::delete('/usuarios/{id}', [UserController::class, 'destroy']);
-            Route::post('/usuarios/{id}/toggle-activo', [UserController::class, 'toggleActivo']);
-            Route::post('/usuarios/{id}/cambiar-password', [UserController::class, 'changePassword']);
-            Route::post('/usuarios/{id}/foto', [UserController::class, 'uploadPhoto']); // Nueva ruta para foto de perfil
-
+            Route::middleware('permiso:usuarios')->group(function () {
+                Route::get('/usuarios', [UserController::class, 'index']);
+                Route::get('/usuarios/{id}', [UserController::class, 'show']);
+                Route::post('/usuarios', [UserController::class, 'store']);
+                Route::put('/usuarios/{id}', [UserController::class, 'update']);
+                Route::delete('/usuarios/{id}', [UserController::class, 'destroy']);
+                Route::post('/usuarios/{id}/toggle-activo', [UserController::class, 'toggleActivo']);
+                Route::post('/usuarios/{id}/cambiar-password', [UserController::class, 'changePassword']);
+                Route::post('/usuarios/{id}/foto', [UserController::class, 'uploadPhoto']); // Nueva ruta para foto de perfil
+            });
 
             // Clientes
-            Route::get('/clientes/activos', [ClienteController::class, 'activos']);
-            Route::get('/clientes/consulta-nit/{nit}', [ClienteController::class, 'consultaNit']);
-            Route::get('/clientes/consulta-cui/{cui}', [ClienteController::class, 'consultaCui']);
-            Route::get('/clientes/reporte', [ClienteController::class, 'reporte']);
-            Route::post('/clientes/toggle-masivo', [ClienteController::class, 'toggleMasivo']);
-            Route::get('/clientes/borradores', [ClienteBorradorController::class, 'index']);
-            Route::post('/clientes/borradores', [ClienteBorradorController::class, 'store']);
-            Route::put('/clientes/borradores/{id}', [ClienteBorradorController::class, 'update']);
-            Route::delete('/clientes/borradores/{id}', [ClienteBorradorController::class, 'destroy']);
-            Route::get('/clientes', [ClienteController::class, 'index']);
-            Route::get('/clientes/{id}', [ClienteController::class, 'show']);
-            Route::get('/clientes/{id}/ficha', [ClienteController::class, 'ficha']);
-            Route::post('/clientes/{id}/ficha/pdf', [ClienteController::class, 'descargarFichaCliente']);
-            Route::get('/clientes/{id}/creditos-prendarios', [ClienteController::class, 'creditosPrendarios']);
-            Route::post('/clientes', [ClienteController::class, 'store']);
-            Route::put('/clientes/{id}', [ClienteController::class, 'update']);
-            Route::delete('/clientes/{id}', [ClienteController::class, 'destroy']);
-            Route::post('/clientes/{id}/foto', [ClienteController::class, 'uploadPhoto']);
+            Route::middleware('permiso:clientes')->group(function () {
+                Route::get('/clientes/activos', [ClienteController::class, 'activos']);
+                Route::get('/clientes/consulta-nit/{nit}', [ClienteController::class, 'consultaNit']);
+                Route::get('/clientes/consulta-cui/{cui}', [ClienteController::class, 'consultaCui']);
+                Route::get('/clientes/reporte', [ClienteController::class, 'reporte']);
+                Route::post('/clientes/toggle-masivo', [ClienteController::class, 'toggleMasivo']);
+                Route::get('/clientes/borradores', [ClienteBorradorController::class, 'index']);
+                Route::post('/clientes/borradores', [ClienteBorradorController::class, 'store']);
+                Route::put('/clientes/borradores/{id}', [ClienteBorradorController::class, 'update']);
+                Route::delete('/clientes/borradores/{id}', [ClienteBorradorController::class, 'destroy']);
+                Route::get('/clientes', [ClienteController::class, 'index']);
+                Route::get('/clientes/{id}', [ClienteController::class, 'show']);
+                Route::get('/clientes/{id}/ficha', [ClienteController::class, 'ficha']);
+                Route::post('/clientes/{id}/ficha/pdf', [ClienteController::class, 'descargarFichaCliente']);
+                Route::get('/clientes/{id}/creditos-prendarios', [ClienteController::class, 'creditosPrendarios']);
+                Route::post('/clientes', [ClienteController::class, 'store']);
+                Route::put('/clientes/{id}', [ClienteController::class, 'update']);
+                Route::delete('/clientes/{id}', [ClienteController::class, 'destroy']);
+                Route::post('/clientes/{id}/foto', [ClienteController::class, 'uploadPhoto']);
+            });
 
             // Categorías de Productos
-            Route::get('/categorias-productos', [CategoriaProductoController::class, 'index']);
-            Route::get('/categorias-productos/activas', [CategoriaProductoController::class, 'getActivas']);
-            Route::get('/categorias-productos/{id}', [CategoriaProductoController::class, 'show']);
-            Route::post('/categorias-productos', [CategoriaProductoController::class, 'store']);
-            Route::put('/categorias-productos/{id}', [CategoriaProductoController::class, 'update']);
-            Route::delete('/categorias-productos/{id}', [CategoriaProductoController::class, 'destroy']);
-            Route::post('/categorias-productos/{id}/toggle-activa', [CategoriaProductoController::class, 'toggleActiva']);
+            Route::middleware('permiso:categorias_productos')->group(function () {
+                Route::get('/categorias-productos', [CategoriaProductoController::class, 'index']);
+                Route::get('/categorias-productos/activas', [CategoriaProductoController::class, 'getActivas']);
+                Route::get('/categorias-productos/{id}', [CategoriaProductoController::class, 'show']);
+                Route::post('/categorias-productos', [CategoriaProductoController::class, 'store']);
+                Route::put('/categorias-productos/{id}', [CategoriaProductoController::class, 'update']);
+                Route::delete('/categorias-productos/{id}', [CategoriaProductoController::class, 'destroy']);
+                Route::post('/categorias-productos/{id}/toggle-activa', [CategoriaProductoController::class, 'toggleActiva']);
+            });
 
             // Planes de Interés por Categoría
-            Route::get('/planes-interes', [PlanInteresCategoriaController::class, 'index']);
-            Route::get('/planes-interes/{id}', [PlanInteresCategoriaController::class, 'show']);
-            Route::get('/categorias-productos/{categoria_id}/planes-interes', [PlanInteresCategoriaController::class, 'getPorCategoria']);
-            Route::post('/planes-interes', [PlanInteresCategoriaController::class, 'store']);
-            Route::put('/planes-interes/{id}', [PlanInteresCategoriaController::class, 'update']);
-            Route::delete('/planes-interes/{id}', [PlanInteresCategoriaController::class, 'destroy']);
-            Route::post('/planes-interes/{id}/toggle-activo', [PlanInteresCategoriaController::class, 'toggleActivo']);
-            Route::post('/planes-interes/{id}/set-default', [PlanInteresCategoriaController::class, 'setDefault']);
-            Route::post('/planes-interes/{id}/calcular-proyeccion', [PlanInteresCategoriaController::class, 'calcularProyeccion']);
+            Route::middleware('permiso:planes_interes')->group(function () {
+                Route::get('/planes-interes', [PlanInteresCategoriaController::class, 'index']);
+                Route::get('/planes-interes/{id}', [PlanInteresCategoriaController::class, 'show']);
+                Route::get('/categorias-productos/{categoria_id}/planes-interes', [PlanInteresCategoriaController::class, 'getPorCategoria']);
+                Route::post('/planes-interes', [PlanInteresCategoriaController::class, 'store']);
+                Route::put('/planes-interes/{id}', [PlanInteresCategoriaController::class, 'update']);
+                Route::delete('/planes-interes/{id}', [PlanInteresCategoriaController::class, 'destroy']);
+                Route::post('/planes-interes/{id}/toggle-activo', [PlanInteresCategoriaController::class, 'toggleActivo']);
+                Route::post('/planes-interes/{id}/set-default', [PlanInteresCategoriaController::class, 'setDefault']);
+                Route::post('/planes-interes/{id}/calcular-proyeccion', [PlanInteresCategoriaController::class, 'calcularProyeccion']);
+            });
 
             // GeoNames (Guatemala) - sin scope porque son datos públicos de referencia
         });
@@ -258,56 +273,63 @@ Route::prefix('v1')->group(function () {
             Route::get('/codigos-prereservados/obtener', [\App\Http\Controllers\CodigoPrereservadoController::class, 'obtener']);
             Route::post('/codigos-prereservados/liberar', [\App\Http\Controllers\CodigoPrereservadoController::class, 'liberar']);
 
-            // Bóvedas
-            Route::get('/bovedas/consolidacion', [BovedaController::class, 'consolidacion']); // Antes de {id}
-            Route::get('/bovedas/exportar', [BovedaController::class, 'exportarBovedas']);
-            Route::get('/bovedas/consolidacion/exportar', [BovedaController::class, 'exportarConsolidacion']);
-            Route::get('/bovedas/consolidacion/pdf', [BovedaController::class, 'exportarConsolidacionPDF']);
-            Route::get('/bovedas', [BovedaController::class, 'index']);
-            Route::post('/bovedas', [BovedaController::class, 'store']);
-            Route::get('/bovedas/{id}', [BovedaController::class, 'show']);
-            Route::put('/bovedas/{id}', [BovedaController::class, 'update']);
-            Route::delete('/bovedas/{id}', [BovedaController::class, 'destroy']);
-            Route::post('/bovedas/{id}/movimientos', [BovedaController::class, 'registrarMovimiento'])->middleware('periodo.abierto');
-            Route::get('/bovedas/{id}/historial', [BovedaController::class, 'historialMovimientos']);
-            Route::get('/bovedas/{id}/exportar-movimientos', [BovedaController::class, 'exportarMovimientos']);
-            Route::get('/bovedas/{id}/exportar-movimientos-pdf', [BovedaController::class, 'exportarMovimientosPDF']);
+            // Bóvedas y Movimientos de bóveda
+            Route::middleware('permiso:boveda')->group(function () {
+                Route::get('/bovedas/consolidacion', [BovedaController::class, 'consolidacion']); // Antes de {id}
+                Route::get('/bovedas/exportar', [BovedaController::class, 'exportarBovedas']);
+                Route::get('/bovedas/consolidacion/exportar', [BovedaController::class, 'exportarConsolidacion']);
+                Route::get('/bovedas/consolidacion/pdf', [BovedaController::class, 'exportarConsolidacionPDF']);
+                Route::get('/bovedas', [BovedaController::class, 'index']);
+                Route::post('/bovedas', [BovedaController::class, 'store']);
+                Route::get('/bovedas/{id}', [BovedaController::class, 'show']);
+                Route::put('/bovedas/{id}', [BovedaController::class, 'update']);
+                Route::delete('/bovedas/{id}', [BovedaController::class, 'destroy']);
+                Route::post('/bovedas/{id}/movimientos', [BovedaController::class, 'registrarMovimiento'])->middleware('periodo.abierto');
+                Route::get('/bovedas/{id}/historial', [BovedaController::class, 'historialMovimientos']);
+                Route::get('/bovedas/{id}/exportar-movimientos', [BovedaController::class, 'exportarMovimientos']);
+                Route::get('/bovedas/{id}/exportar-movimientos-pdf', [BovedaController::class, 'exportarMovimientosPDF']);
 
-            // Movimientos de bóveda
-            Route::get('/bovedas-movimientos/pendientes', [BovedaController::class, 'movimientosPendientes']);
-            Route::post('/bovedas-movimientos/{id}/aprobar', [BovedaController::class, 'aprobarMovimiento'])->middleware('periodo.abierto');
-            Route::post('/bovedas-movimientos/{id}/rechazar', [BovedaController::class, 'rechazarMovimiento']);
-            Route::post('/bovedas-movimientos/{id}/anular', [BovedaController::class, 'anularMovimiento'])->middleware('periodo.abierto');
-            Route::put('/bovedas-movimientos/{id}', [BovedaController::class, 'actualizarMovimiento'])->middleware('periodo.abierto');
+                // Movimientos de bóveda
+                Route::get('/bovedas-movimientos/pendientes', [BovedaController::class, 'movimientosPendientes']);
+                Route::post('/bovedas-movimientos/{id}/aprobar', [BovedaController::class, 'aprobarMovimiento'])->middleware('periodo.abierto');
+                Route::post('/bovedas-movimientos/{id}/rechazar', [BovedaController::class, 'rechazarMovimiento']);
+                Route::post('/bovedas-movimientos/{id}/anular', [BovedaController::class, 'anularMovimiento'])->middleware('periodo.abierto');
+                Route::put('/bovedas-movimientos/{id}', [BovedaController::class, 'actualizarMovimiento'])->middleware('periodo.abierto');
+            });
 
-            // Recibos - rutas sin parámetro ID primero
-            Route::get('/recibos', [ReciboController::class, 'index']);
-            Route::get('/recibos/pagos', [ReciboController::class, 'recibosPagos']);
-            Route::post('/recibos', [ReciboController::class, 'store'])->middleware('periodo.abierto');
-            Route::get('/recibos/siguiente-numero', [ReciboController::class, 'siguienteNumero']);
-            Route::get('/recibos/reporte', [ReciboController::class, 'reporte']);
-            Route::get('/recibos/buscar-cliente', [ReciboController::class, 'buscarCliente']);
-            // Recibos - rutas con parámetro ID después
-            Route::get('/recibos/{id}', [ReciboController::class, 'show']);
-            Route::post('/recibos/{id}/anular', [ReciboController::class, 'anular'])->middleware('periodo.abierto');
-            Route::get('/recibos/{id}/pdf', [ReciboController::class, 'generarPDF']);
+            // Recibos
+            Route::middleware('permiso:recibos')->group(function () {
+                // Recibos - rutas sin parámetro ID primero
+                Route::get('/recibos', [ReciboController::class, 'index']);
+                Route::get('/recibos/pagos', [ReciboController::class, 'recibosPagos']);
+                Route::post('/recibos', [ReciboController::class, 'store'])->middleware('periodo.abierto');
+                Route::get('/recibos/siguiente-numero', [ReciboController::class, 'siguienteNumero']);
+                Route::get('/recibos/reporte', [ReciboController::class, 'reporte']);
+                Route::get('/recibos/buscar-cliente', [ReciboController::class, 'buscarCliente']);
+                // Recibos - rutas con parámetro ID después
+                Route::get('/recibos/{id}', [ReciboController::class, 'show']);
+                Route::post('/recibos/{id}/anular', [ReciboController::class, 'anular'])->middleware('periodo.abierto');
+                Route::get('/recibos/{id}/pdf', [ReciboController::class, 'generarPDF']);
+            });
 
             // Créditos Prendarios
-            Route::get('/creditos-prendarios', [CreditoPrendarioController::class, 'index']);
-            Route::get('/creditos-prendarios/estadisticas', [CreditoPrendarioController::class, 'getEstadisticas']);
-            Route::get('/creditos-prendarios/{id}', [CreditoPrendarioController::class, 'show']);
-            Route::get('/creditos-prendarios/{id}/plan-pagos', [CreditoPrendarioController::class, 'getPlanPagos']);
-            Route::get('/creditos-prendarios/{id}/movimientos', [CreditoPrendarioController::class, 'getMovimientos']);
-            Route::get('/creditos-prendarios/{id}/saldo', [CreditoPrendarioController::class, 'getSaldo']);
-            Route::post('/creditos-prendarios', [CreditoPrendarioController::class, 'store'])->middleware('periodo.abierto');
-            Route::put('/creditos-prendarios/{id}', [CreditoPrendarioController::class, 'update'])->middleware('periodo.abierto');
-            Route::patch('/creditos-prendarios/{id}', [CreditoPrendarioController::class, 'update'])->middleware('periodo.abierto');
-            Route::post('/creditos-prendarios/{id}/desembolsar', [CreditoPrendarioController::class, 'desembolsar'])->middleware('periodo.abierto');
-            Route::get('/creditos-prendarios/{id}/desembolso-medios', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarMediosDesembolso']);
-            Route::post('/creditos-prendarios/{id}/reestructurar-plan', [\App\Http\Controllers\Operativos\OperativosController::class, 'reestructurarPlan'])->middleware('periodo.abierto');
-            Route::get('/creditos-prendarios/{id}/reestructuraciones', [\App\Http\Controllers\Operativos\OperativosController::class, 'historialReestructuraciones']);
-            Route::post('/creditos/{id}/reestructurar-plan', [\App\Http\Controllers\Operativos\OperativosController::class, 'reestructurarPlan'])->middleware('periodo.abierto');
-            Route::get('/creditos/{id}/reestructuraciones', [\App\Http\Controllers\Operativos\OperativosController::class, 'historialReestructuraciones']);
+            Route::middleware('permiso:creditos')->group(function () {
+                Route::get('/creditos-prendarios', [CreditoPrendarioController::class, 'index']);
+                Route::get('/creditos-prendarios/estadisticas', [CreditoPrendarioController::class, 'getEstadisticas']);
+                Route::get('/creditos-prendarios/{id}', [CreditoPrendarioController::class, 'show']);
+                Route::get('/creditos-prendarios/{id}/plan-pagos', [CreditoPrendarioController::class, 'getPlanPagos']);
+                Route::get('/creditos-prendarios/{id}/movimientos', [CreditoPrendarioController::class, 'getMovimientos']);
+                Route::get('/creditos-prendarios/{id}/saldo', [CreditoPrendarioController::class, 'getSaldo']);
+                Route::post('/creditos-prendarios', [CreditoPrendarioController::class, 'store'])->middleware('periodo.abierto');
+                Route::put('/creditos-prendarios/{id}', [CreditoPrendarioController::class, 'update'])->middleware('periodo.abierto');
+                Route::patch('/creditos-prendarios/{id}', [CreditoPrendarioController::class, 'update'])->middleware('periodo.abierto');
+                Route::post('/creditos-prendarios/{id}/desembolsar', [CreditoPrendarioController::class, 'desembolsar'])->middleware('periodo.abierto');
+                Route::get('/creditos-prendarios/{id}/desembolso-medios', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarMediosDesembolso']);
+                Route::post('/creditos-prendarios/{id}/reestructurar-plan', [\App\Http\Controllers\Operativos\OperativosController::class, 'reestructurarPlan'])->middleware('periodo.abierto');
+                Route::get('/creditos-prendarios/{id}/reestructuraciones', [\App\Http\Controllers\Operativos\OperativosController::class, 'historialReestructuraciones']);
+                Route::post('/creditos/{id}/reestructurar-plan', [\App\Http\Controllers\Operativos\OperativosController::class, 'reestructurarPlan'])->middleware('periodo.abierto');
+                Route::get('/creditos/{id}/reestructuraciones', [\App\Http\Controllers\Operativos\OperativosController::class, 'historialReestructuraciones']);
+            });
 
             // KPIs y Metas Mensuales (Fase 6)
             Route::get('/metas-mensuales/reporte/{formato}', [\App\Http\Controllers\Operativos\OperativosController::class, 'reporteMetas'])->where('formato', 'pdf|excel')->middleware('modulo:metas');
@@ -318,146 +340,164 @@ Route::prefix('v1')->group(function () {
             Route::delete('/metas-mensuales/{id}', [\App\Http\Controllers\Operativos\OperativosController::class, 'eliminarMeta'])->middleware('modulo:metas');
 
             // Tickets Internos (Fase 6)
-            Route::get('/tickets-internos', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarTickets']);
-            Route::post('/tickets-internos', [\App\Http\Controllers\Operativos\OperativosController::class, 'crearTicket']);
-            Route::get('/tickets-internos/{id}', [\App\Http\Controllers\Operativos\OperativosController::class, 'verTicket']);
-            Route::match(['patch', 'put'], '/tickets-internos/{id}/asignar', [\App\Http\Controllers\Operativos\OperativosController::class, 'asignarTicket']);
-            Route::match(['patch', 'put'], '/tickets-internos/{id}/estado', [\App\Http\Controllers\Operativos\OperativosController::class, 'cambiarEstadoTicket']);
-            Route::post('/tickets-internos/{id}/comentarios', [\App\Http\Controllers\Operativos\OperativosController::class, 'agregarComentarioTicket']);
+            Route::middleware('permiso:tickets')->group(function () {
+                Route::get('/tickets-internos', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarTickets']);
+                Route::post('/tickets-internos', [\App\Http\Controllers\Operativos\OperativosController::class, 'crearTicket']);
+                Route::get('/tickets-internos/{id}', [\App\Http\Controllers\Operativos\OperativosController::class, 'verTicket']);
+                Route::match(['patch', 'put'], '/tickets-internos/{id}/asignar', [\App\Http\Controllers\Operativos\OperativosController::class, 'asignarTicket']);
+                Route::match(['patch', 'put'], '/tickets-internos/{id}/estado', [\App\Http\Controllers\Operativos\OperativosController::class, 'cambiarEstadoTicket']);
+                Route::post('/tickets-internos/{id}/comentarios', [\App\Http\Controllers\Operativos\OperativosController::class, 'agregarComentarioTicket']);
+            });
 
             // Verificación Biométrica / Huella Digital opcional (Fase 6)
             Route::get('/biometria/clientes/{clienteId}', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarBiometriasCliente']);
             Route::post('/biometria/enrolar', [\App\Http\Controllers\Operativos\OperativosController::class, 'enrolarBiometria']);
             Route::post('/biometria/verificar', [\App\Http\Controllers\Operativos\OperativosController::class, 'verificarBiometria']);
-            Route::post('/creditos-prendarios/{id}/pagar', [CreditoPrendarioController::class, 'pagar'])->middleware('periodo.abierto');
-            Route::post('/creditos-prendarios/{id}/aprobar', [CreditoPrendarioController::class, 'aprobar']);
-            Route::post('/creditos-prendarios/{id}/rechazar', [CreditoPrendarioController::class, 'rechazar']);
-            Route::get('/creditos-prendarios/{id}/transiciones', [CreditoPrendarioController::class, 'getTransiciones']);
-            Route::get('/creditos-prendarios/{id}/auditoria', [CreditoPrendarioController::class, 'getAuditoria']);
-            Route::get('/creditos-prendarios/{id}/plan-pagos/pdf', [CreditoPrendarioController::class, 'descargarPlanPagos']);
-            Route::get('/creditos-prendarios/{id}/contrato/pdf', [CreditoPrendarioController::class, 'descargarContrato']);
-            Route::get('/creditos-prendarios/{id}/recibo/pdf', [CreditoPrendarioController::class, 'descargarRecibo']);
-            Route::get('/creditos-prendarios/{id}/historial-pagos/pdf', [CreditoPrendarioController::class, 'descargarHistorialPagos']);
-            Route::post('/creditos-prendarios/preliminar/recibo', [CreditoPrendarioController::class, 'generarReciboPreliminar']);
-            Route::post('/creditos-prendarios/preliminar/contrato', [CreditoPrendarioController::class, 'generarContratoPreliminar']);
-            Route::post('/creditos-prendarios/preliminar/plan-pagos', [CreditoPrendarioController::class, 'generarPlanPagosPreliminar']);
-            Route::post('/creditos-prendarios/simular-plan', [CreditoPrendarioController::class, 'simularPlan']);
-            Route::post('/creditos-prendarios/{id}/movimientos/{movimiento_id}/anular', [CreditoPrendarioController::class, 'anularMovimiento'])->middleware('periodo.abierto');
-            Route::delete('/creditos-prendarios/{id}', [CreditoPrendarioController::class, 'destroy'])->middleware('periodo.abierto');
 
-            // ========== REFRENDOS (Sistema de Refrendos Mejorado) ==========
-            Route::get('/creditos-prendarios/{credito_id}/refrendos', [\App\Http\Controllers\RefrendoController::class, 'index']);
-            Route::post('/creditos-prendarios/{credito_id}/refrendos/validar', [\App\Http\Controllers\RefrendoController::class, 'validar']);
-            Route::post('/creditos-prendarios/{credito_id}/refrendos/calcular', [\App\Http\Controllers\RefrendoController::class, 'calcular']);
-            Route::post('/creditos-prendarios/{credito_id}/refrendos', [\App\Http\Controllers\RefrendoController::class, 'store'])->middleware('periodo.abierto');
+            Route::middleware('permiso:creditos')->group(function () {
+                Route::post('/creditos-prendarios/{id}/pagar', [CreditoPrendarioController::class, 'pagar'])->middleware('periodo.abierto');
+                Route::post('/creditos-prendarios/{id}/aprobar', [CreditoPrendarioController::class, 'aprobar']);
+                Route::post('/creditos-prendarios/{id}/rechazar', [CreditoPrendarioController::class, 'rechazar']);
+                Route::get('/creditos-prendarios/{id}/transiciones', [CreditoPrendarioController::class, 'getTransiciones']);
+                Route::get('/creditos-prendarios/{id}/auditoria', [CreditoPrendarioController::class, 'getAuditoria']);
+                Route::get('/creditos-prendarios/{id}/plan-pagos/pdf', [CreditoPrendarioController::class, 'descargarPlanPagos']);
+                Route::get('/creditos-prendarios/{id}/contrato/pdf', [CreditoPrendarioController::class, 'descargarContrato']);
+                Route::get('/creditos-prendarios/{id}/recibo/pdf', [CreditoPrendarioController::class, 'descargarRecibo']);
+                Route::get('/creditos-prendarios/{id}/historial-pagos/pdf', [CreditoPrendarioController::class, 'descargarHistorialPagos']);
+                Route::post('/creditos-prendarios/preliminar/recibo', [CreditoPrendarioController::class, 'generarReciboPreliminar']);
+                Route::post('/creditos-prendarios/preliminar/contrato', [CreditoPrendarioController::class, 'generarContratoPreliminar']);
+                Route::post('/creditos-prendarios/preliminar/plan-pagos', [CreditoPrendarioController::class, 'generarPlanPagosPreliminar']);
+                Route::post('/creditos-prendarios/simular-plan', [CreditoPrendarioController::class, 'simularPlan']);
+                Route::post('/creditos-prendarios/{id}/movimientos/{movimiento_id}/anular', [CreditoPrendarioController::class, 'anularMovimiento'])->middleware('periodo.abierto');
+                Route::delete('/creditos-prendarios/{id}', [CreditoPrendarioController::class, 'destroy'])->middleware('periodo.abierto');
+
+                // ========== REFRENDOS (Sistema de Refrendos Mejorado) ==========
+                Route::get('/creditos-prendarios/{credito_id}/refrendos', [\App\Http\Controllers\RefrendoController::class, 'index']);
+                Route::post('/creditos-prendarios/{credito_id}/refrendos/validar', [\App\Http\Controllers\RefrendoController::class, 'validar']);
+                Route::post('/creditos-prendarios/{credito_id}/refrendos/calcular', [\App\Http\Controllers\RefrendoController::class, 'calcular']);
+                Route::post('/creditos-prendarios/{credito_id}/refrendos', [\App\Http\Controllers\RefrendoController::class, 'store'])->middleware('periodo.abierto');
+            });
 
             // ========== TRANSFERENCIAS INTER-SUCURSALES ==========
-            Route::get('/transferencias-prendas', [\App\Http\Controllers\TransferenciaPrendaController::class, 'index']);
-            Route::get('/transferencias-prendas/estadisticas', [\App\Http\Controllers\TransferenciaPrendaController::class, 'estadisticas']);
-            Route::post('/transferencias-prendas', [\App\Http\Controllers\TransferenciaPrendaController::class, 'store']);
-            Route::get('/transferencias-prendas/{id}', [\App\Http\Controllers\TransferenciaPrendaController::class, 'show']);
-            Route::post('/transferencias-prendas/{id}/autorizar', [\App\Http\Controllers\TransferenciaPrendaController::class, 'autorizar']);
-            Route::post('/transferencias-prendas/{id}/enviar', [\App\Http\Controllers\TransferenciaPrendaController::class, 'enviar']);
-            Route::post('/transferencias-prendas/{id}/recibir', [\App\Http\Controllers\TransferenciaPrendaController::class, 'recibir']);
-            Route::post('/transferencias-prendas/{id}/rechazar', [\App\Http\Controllers\TransferenciaPrendaController::class, 'rechazar']);
+            Route::middleware('permiso:transferencias')->group(function () {
+                Route::get('/transferencias-prendas', [\App\Http\Controllers\TransferenciaPrendaController::class, 'index']);
+                Route::get('/transferencias-prendas/estadisticas', [\App\Http\Controllers\TransferenciaPrendaController::class, 'estadisticas']);
+                Route::post('/transferencias-prendas', [\App\Http\Controllers\TransferenciaPrendaController::class, 'store']);
+                Route::get('/transferencias-prendas/{id}', [\App\Http\Controllers\TransferenciaPrendaController::class, 'show']);
+                Route::post('/transferencias-prendas/{id}/autorizar', [\App\Http\Controllers\TransferenciaPrendaController::class, 'autorizar']);
+                Route::post('/transferencias-prendas/{id}/enviar', [\App\Http\Controllers\TransferenciaPrendaController::class, 'enviar']);
+                Route::post('/transferencias-prendas/{id}/recibir', [\App\Http\Controllers\TransferenciaPrendaController::class, 'recibir']);
+                Route::post('/transferencias-prendas/{id}/rechazar', [\App\Http\Controllers\TransferenciaPrendaController::class, 'rechazar']);
+            });
 
             // ========== GASTOS (Módulo de cargos para créditos) ==========
-            // Catálogo de gastos
-            Route::get('/gastos', [\App\Http\Controllers\GastoController::class, 'index']);
-            Route::post('/gastos', [\App\Http\Controllers\GastoController::class, 'store']);
-            Route::get('/gastos/{id}', [\App\Http\Controllers\GastoController::class, 'show']);
-            Route::put('/gastos/{id}', [\App\Http\Controllers\GastoController::class, 'update']);
-            Route::delete('/gastos/{id}', [\App\Http\Controllers\GastoController::class, 'destroy']);
-            Route::post('/gastos/{id}/restaurar', [\App\Http\Controllers\GastoController::class, 'restore']);
-            Route::post('/gastos/{id}/calcular', [\App\Http\Controllers\GastoController::class, 'calcular']);
+            Route::middleware('permiso:gastos')->group(function () {
+                // Catálogo de gastos
+                Route::get('/gastos', [\App\Http\Controllers\GastoController::class, 'index']);
+                Route::post('/gastos', [\App\Http\Controllers\GastoController::class, 'store']);
+                Route::get('/gastos/{id}', [\App\Http\Controllers\GastoController::class, 'show']);
+                Route::put('/gastos/{id}', [\App\Http\Controllers\GastoController::class, 'update']);
+                Route::delete('/gastos/{id}', [\App\Http\Controllers\GastoController::class, 'destroy']);
+                Route::post('/gastos/{id}/restaurar', [\App\Http\Controllers\GastoController::class, 'restore']);
+                Route::post('/gastos/{id}/calcular', [\App\Http\Controllers\GastoController::class, 'calcular']);
+            });
 
             // Gastos de crédito (asociación)
-            Route::get('/creditos-prendarios/{cred_id}/gastos', [\App\Http\Controllers\CreditoGastosController::class, 'index']);
-            Route::post('/creditos-prendarios/{cred_id}/gastos', [\App\Http\Controllers\CreditoGastosController::class, 'sync']);
-            Route::delete('/creditos-prendarios/{cred_id}/gastos/{gas_id}', [\App\Http\Controllers\CreditoGastosController::class, 'destroy']);
-            Route::post('/creditos-prendarios/{cred_id}/gastos/recalcular', [\App\Http\Controllers\CreditoGastosController::class, 'recalcular']);
-            Route::post('/creditos/preview-gastos', [\App\Http\Controllers\CreditoGastosController::class, 'preview']);
-            // ========== FIN GASTOS ==========
+            Route::middleware('permiso:creditos')->group(function () {
+                Route::get('/creditos-prendarios/{cred_id}/gastos', [\App\Http\Controllers\CreditoGastosController::class, 'index']);
+                Route::post('/creditos-prendarios/{cred_id}/gastos', [\App\Http\Controllers\CreditoGastosController::class, 'sync']);
+                Route::delete('/creditos-prendarios/{cred_id}/gastos/{gas_id}', [\App\Http\Controllers\CreditoGastosController::class, 'destroy']);
+                Route::post('/creditos-prendarios/{cred_id}/gastos/recalcular', [\App\Http\Controllers\CreditoGastosController::class, 'recalcular']);
+                Route::post('/creditos/preview-gastos', [\App\Http\Controllers\CreditoGastosController::class, 'preview']);
+                // ========== FIN GASTOS ==========
 
-            // Pagos y Ledger
-            Route::get('/creditos-prendarios/{id}/calculo-pago', [\App\Http\Controllers\PagoController::class, 'calcularPago']);
-            Route::post('/creditos-prendarios/{id}/pagos', [\App\Http\Controllers\PagoController::class, 'ejecutarPago'])->middleware('periodo.abierto');
-            Route::get('/creditos-prendarios/{id}/movimientos/{movimientoId}/recibo', [\App\Http\Controllers\PagoController::class, 'generarReciboPago']); // Recibo PDF de pago
-            Route::post('/creditos-prendarios/{id}/reactivar', [CreditoPrendarioController::class, 'reactivar']);
+                // Pagos y Ledger
+                Route::get('/creditos-prendarios/{id}/calculo-pago', [\App\Http\Controllers\PagoController::class, 'calcularPago']);
+                Route::post('/creditos-prendarios/{id}/pagos', [\App\Http\Controllers\PagoController::class, 'ejecutarPago'])->middleware('periodo.abierto');
+                Route::get('/creditos-prendarios/{id}/movimientos/{movimientoId}/recibo', [\App\Http\Controllers\PagoController::class, 'generarReciboPago']); // Recibo PDF de pago
+                Route::post('/creditos-prendarios/{id}/reactivar', [CreditoPrendarioController::class, 'reactivar']);
+            });
 
             // Prendas
-            Route::get('/prendas/reporte', [PrendaController::class, 'reporte']);
-            Route::get('/prendas', [PrendaController::class, 'index']);
-            Route::get('/prendas/estadisticas', [PrendaController::class, 'getEstadisticas']);
-            Route::get('/prendas/en-venta', [PrendaController::class, 'getEnVenta']);
-            Route::get('/prendas/{id}', [PrendaController::class, 'show']);
-            Route::post('/prendas', [PrendaController::class, 'store']);
-            Route::put('/prendas/{id}', [PrendaController::class, 'update']);
-            Route::patch('/prendas/{id}', [PrendaController::class, 'update']); // Permitir PATCH también
-            Route::put('/prendas/{id}/ubicacion', [PrendaController::class, 'actualizarUbicacion']);
-            Route::patch('/prendas/{id}/ubicacion', [PrendaController::class, 'actualizarUbicacion']);
-            Route::delete('/prendas/{id}', [PrendaController::class, 'destroy']);
-            Route::post('/prendas/{id}/foto', [PrendaController::class, 'uploadPhoto']);
-            Route::post('/prendas/{id}/recuperar', [PrendaController::class, 'marcarRecuperada']);
-            Route::post('/prendas/{id}/poner-venta', [PrendaController::class, 'marcarEnVenta']);
-            Route::post('/prendas/{id}/vender', [PrendaController::class, 'marcarVendida']);
-            Route::post('/prendas/{id}/reservar-temporal', [PrendaController::class, 'reservarTemporal']); // NUEVO
+            Route::middleware('permiso:prendas')->group(function () {
+                Route::get('/prendas/reporte', [PrendaController::class, 'reporte']);
+                Route::get('/prendas', [PrendaController::class, 'index']);
+                Route::get('/prendas/estadisticas', [PrendaController::class, 'getEstadisticas']);
+                Route::get('/prendas/en-venta', [PrendaController::class, 'getEnVenta']);
+                Route::get('/prendas/{id}', [PrendaController::class, 'show']);
+                Route::post('/prendas', [PrendaController::class, 'store']);
+                Route::put('/prendas/{id}', [PrendaController::class, 'update']);
+                Route::patch('/prendas/{id}', [PrendaController::class, 'update']); // Permitir PATCH también
+                Route::put('/prendas/{id}/ubicacion', [PrendaController::class, 'actualizarUbicacion']);
+                Route::patch('/prendas/{id}/ubicacion', [PrendaController::class, 'actualizarUbicacion']);
+                Route::delete('/prendas/{id}', [PrendaController::class, 'destroy']);
+                Route::post('/prendas/{id}/foto', [PrendaController::class, 'uploadPhoto']);
+                Route::post('/prendas/{id}/recuperar', [PrendaController::class, 'marcarRecuperada']);
+                Route::post('/prendas/{id}/poner-venta', [PrendaController::class, 'marcarEnVenta']);
+                Route::post('/prendas/{id}/vender', [PrendaController::class, 'marcarVendida']);
+                Route::post('/prendas/{id}/reservar-temporal', [PrendaController::class, 'reservarTemporal']); // NUEVO
 
-            // Imágenes de Prendas (CRUD normalizado)
-            Route::get('/prendas/{prendaId}/imagenes', [\App\Http\Controllers\PrendaImagenController::class, 'index']);
-            Route::post('/prendas/{prendaId}/imagenes', [\App\Http\Controllers\PrendaImagenController::class, 'store']);
-            Route::get('/prendas/{prendaId}/imagenes/{imagenId}', [\App\Http\Controllers\PrendaImagenController::class, 'show']);
-            Route::put('/prendas/{prendaId}/imagenes/{imagenId}', [\App\Http\Controllers\PrendaImagenController::class, 'update']);
-            Route::delete('/prendas/{prendaId}/imagenes/{imagenId}', [\App\Http\Controllers\PrendaImagenController::class, 'destroy']);
-            Route::post('/prendas/{prendaId}/imagenes/reordenar', [\App\Http\Controllers\PrendaImagenController::class, 'reordenar']);
-            Route::post('/prendas/{prendaId}/imagenes/{imagenId}/principal', [\App\Http\Controllers\PrendaImagenController::class, 'establecerPrincipal']);
+                // Imágenes de Prendas (CRUD normalizado)
+                Route::get('/prendas/{prendaId}/imagenes', [\App\Http\Controllers\PrendaImagenController::class, 'index']);
+                Route::post('/prendas/{prendaId}/imagenes', [\App\Http\Controllers\PrendaImagenController::class, 'store']);
+                Route::get('/prendas/{prendaId}/imagenes/{imagenId}', [\App\Http\Controllers\PrendaImagenController::class, 'show']);
+                Route::put('/prendas/{prendaId}/imagenes/{imagenId}', [\App\Http\Controllers\PrendaImagenController::class, 'update']);
+                Route::delete('/prendas/{prendaId}/imagenes/{imagenId}', [\App\Http\Controllers\PrendaImagenController::class, 'destroy']);
+                Route::post('/prendas/{prendaId}/imagenes/reordenar', [\App\Http\Controllers\PrendaImagenController::class, 'reordenar']);
+                Route::post('/prendas/{prendaId}/imagenes/{imagenId}/principal', [\App\Http\Controllers\PrendaImagenController::class, 'establecerPrincipal']);
+            });
             Route::get('/imagenes/duplicados', [\App\Http\Controllers\PrendaImagenController::class, 'buscarDuplicados']);
 
             // Ventas (rutas específicas ANTES de /ventas/{id} para evitar que "planes-pago" etc. se interpreten como id)
-            Route::get('/ventas/debug', [\App\Http\Controllers\VentaController::class, 'debug']); // DEBUG TEMPORAL
-            Route::get('/ventas/pendientes-pago', [\App\Http\Controllers\VentaController::class, 'ventasPendientesPago']); // Ventas con saldo pendiente
-            Route::get('/ventas/apartados', [\App\Http\Controllers\VentaPlanPagoController::class, 'listarApartados']); // Listar apartados
-            Route::get('/ventas/planes-pago/resumen', [\App\Http\Controllers\VentaPlanPagoController::class, 'resumenGeneral']); // Estadísticas planes
-            Route::get('/ventas/planes-pago', [\App\Http\Controllers\VentaPlanPagoController::class, 'listarPlanesPago']); // Listar planes activos
-            Route::get('/ventas', [\App\Http\Controllers\VentaController::class, 'index']);
-            Route::get('/ventas/prendas-disponibles', [\App\Http\Controllers\VentaController::class, 'prendasEnVenta']);
-            Route::get('/ventas/estadisticas', [\App\Http\Controllers\VentaController::class, 'estadisticas']);
-            Route::get('/ventas/{id}/plan-pagos-pdf', [\App\Http\Controllers\VentaController::class, 'generarPDFPlanPagos']); // PDF Plan de Pagos
-            Route::get('/ventas/{id}/recibo-pos', [\App\Http\Controllers\VentaController::class, 'generarReciboPOS']); // Recibo POS 80mm
-            Route::get('/ventas/{id}', [\App\Http\Controllers\VentaController::class, 'show']);
-            Route::get('/ventas/{id}/resumen-pagos', [\App\Http\Controllers\VentaController::class, 'resumenPagos']); // Resumen de pagos
-            Route::post('/ventas', [\App\Http\Controllers\VentaController::class, 'store'])->middleware('periodo.abierto'); // NUEVO: crear venta multi-prenda
-            Route::put('/ventas/{id}', [\App\Http\Controllers\VentaController::class, 'update'])->middleware('periodo.abierto');
-            Route::patch('/ventas/{id}', [\App\Http\Controllers\VentaController::class, 'update'])->middleware('periodo.abierto');
-            Route::post('/ventas/prendas/{id}/marcar-venta', [\App\Http\Controllers\VentaController::class, 'marcarParaVenta']);
-            Route::post('/ventas/prendas/{id}/procesar', [\App\Http\Controllers\VentaController::class, 'procesarVenta'])->middleware('periodo.abierto'); // DEPRECADO
-            Route::post('/ventas/{id}/abonos', [\App\Http\Controllers\VentaController::class, 'registrarAbono'])->middleware('periodo.abierto'); // Registrar abono/pago
-            Route::post('/ventas/{id}/cancelar', [\App\Http\Controllers\VentaController::class, 'cancelar'])->middleware('periodo.abierto');
-            Route::post('/ventas/{id}/pagos', [\App\Http\Controllers\VentaController::class, 'registrarPago'])->middleware('periodo.abierto'); // NUEVO: pagos adicionales
-            Route::post('/ventas/{id}/certificar', [\App\Http\Controllers\VentaController::class, 'certificar']);
-            Route::delete('/ventas/{id}', [\App\Http\Controllers\VentaController::class, 'destroy'])->middleware('periodo.abierto');
+            Route::middleware('permiso:ventas')->group(function () {
+                Route::get('/ventas/debug', [\App\Http\Controllers\VentaController::class, 'debug']); // DEBUG TEMPORAL
+                Route::get('/ventas/pendientes-pago', [\App\Http\Controllers\VentaController::class, 'ventasPendientesPago']); // Ventas con saldo pendiente
+                Route::get('/ventas/apartados', [\App\Http\Controllers\VentaPlanPagoController::class, 'listarApartados']); // Listar apartados
+                Route::get('/ventas/planes-pago/resumen', [\App\Http\Controllers\VentaPlanPagoController::class, 'resumenGeneral']); // Estadísticas planes
+                Route::get('/ventas/planes-pago', [\App\Http\Controllers\VentaPlanPagoController::class, 'listarPlanesPago']); // Listar planes activos
+                Route::get('/ventas', [\App\Http\Controllers\VentaController::class, 'index']);
+                Route::get('/ventas/prendas-disponibles', [\App\Http\Controllers\VentaController::class, 'prendasEnVenta']);
+                Route::get('/ventas/estadisticas', [\App\Http\Controllers\VentaController::class, 'estadisticas']);
+                Route::get('/ventas/{id}/plan-pagos-pdf', [\App\Http\Controllers\VentaController::class, 'generarPDFPlanPagos']); // PDF Plan de Pagos
+                Route::get('/ventas/{id}/recibo-pos', [\App\Http\Controllers\VentaController::class, 'generarReciboPOS']); // Recibo POS 80mm
+                Route::get('/ventas/{id}', [\App\Http\Controllers\VentaController::class, 'show']);
+                Route::get('/ventas/{id}/resumen-pagos', [\App\Http\Controllers\VentaController::class, 'resumenPagos']); // Resumen de pagos
+                Route::post('/ventas', [\App\Http\Controllers\VentaController::class, 'store'])->middleware('periodo.abierto'); // NUEVO: crear venta multi-prenda
+                Route::put('/ventas/{id}', [\App\Http\Controllers\VentaController::class, 'update'])->middleware('periodo.abierto');
+                Route::patch('/ventas/{id}', [\App\Http\Controllers\VentaController::class, 'update'])->middleware('periodo.abierto');
+                Route::post('/ventas/prendas/{id}/marcar-venta', [\App\Http\Controllers\VentaController::class, 'marcarParaVenta']);
+                Route::post('/ventas/prendas/{id}/procesar', [\App\Http\Controllers\VentaController::class, 'procesarVenta'])->middleware('periodo.abierto'); // DEPRECADO
+                Route::post('/ventas/{id}/abonos', [\App\Http\Controllers\VentaController::class, 'registrarAbono'])->middleware('periodo.abierto'); // Registrar abono/pago
+                Route::post('/ventas/{id}/cancelar', [\App\Http\Controllers\VentaController::class, 'cancelar'])->middleware('periodo.abierto');
+                Route::post('/ventas/{id}/pagos', [\App\Http\Controllers\VentaController::class, 'registrarPago'])->middleware('periodo.abierto'); // NUEVO: pagos adicionales
+                Route::post('/ventas/{id}/certificar', [\App\Http\Controllers\VentaController::class, 'certificar']);
+                Route::delete('/ventas/{id}', [\App\Http\Controllers\VentaController::class, 'destroy'])->middleware('periodo.abierto');
 
-            // Planes de Pago de Ventas (Ventas a Crédito) — apartados/planes-pago ya definidos arriba
-            Route::post('/ventas/{id}/generar-plan', [\App\Http\Controllers\VentaPlanPagoController::class, 'generarPlan']); // Generar plan de pagos
-            Route::get('/ventas/{id}/plan-pago', [\App\Http\Controllers\VentaPlanPagoController::class, 'obtenerDetallePlan']); // Detalle del plan
-            Route::post('/ventas/cuotas/pagar-multiple', [\App\Http\Controllers\VentaPlanPagoController::class, 'pagarMultipleCuotas']); // Pago múltiple de cuotas (antes de la ruta con {cuotaId})
-            Route::post('/ventas/cuotas/{cuotaId}/pagar', [\App\Http\Controllers\VentaPlanPagoController::class, 'pagarCuota']); // Pagar cuota
-            Route::get('/ventas/cuotas/{cuotaId}/recibo', [\App\Http\Controllers\VentaPlanPagoController::class, 'generarReciboCuota']); // Recibo PDF de pago de cuota
+                // Planes de Pago de Ventas (Ventas a Crédito) — apartados/planes-pago ya definidos arriba
+                Route::post('/ventas/{id}/generar-plan', [\App\Http\Controllers\VentaPlanPagoController::class, 'generarPlan']); // Generar plan de pagos
+                Route::get('/ventas/{id}/plan-pago', [\App\Http\Controllers\VentaPlanPagoController::class, 'obtenerDetallePlan']); // Detalle del plan
+                Route::post('/ventas/cuotas/pagar-multiple', [\App\Http\Controllers\VentaPlanPagoController::class, 'pagarMultipleCuotas']); // Pago múltiple de cuotas (antes de la ruta con {cuotaId})
+                Route::post('/ventas/cuotas/{cuotaId}/pagar', [\App\Http\Controllers\VentaPlanPagoController::class, 'pagarCuota']); // Pagar cuota
+                Route::get('/ventas/cuotas/{cuotaId}/recibo', [\App\Http\Controllers\VentaPlanPagoController::class, 'generarReciboCuota']); // Recibo PDF de pago de cuota
+            });
 
             // Compras Directas
-            Route::get('/compras', [CompraController::class, 'index']);
-            Route::get('/compras/stats/general', [CompraController::class, 'stats']);
-            Route::post('/compras', [CompraController::class, 'store'])->middleware('periodo.abierto');
-            Route::get('/compras/{id}', [CompraController::class, 'show']);
-            Route::put('/compras/{id}', [CompraController::class, 'update'])->middleware('periodo.abierto');
-            Route::delete('/compras/{id}', [CompraController::class, 'destroy'])->middleware('periodo.abierto');
-            Route::post('/compras/{id}/cancelar', [CompraController::class, 'cancel'])->middleware('periodo.abierto');
-            Route::get('/compras/{id}/recibo-pdf', [CompraController::class, 'generarReciboPDF']);
-            Route::get('/compras/{id}/contrato-pdf', [CompraController::class, 'generarContratoPDF']);
-            Route::post('/compras/{id}/sincronizar-caja', [CompraController::class, 'sincronizarCaja']);
+            Route::middleware('permiso:compras')->group(function () {
+                Route::get('/compras', [CompraController::class, 'index']);
+                Route::get('/compras/stats/general', [CompraController::class, 'stats']);
+                Route::post('/compras', [CompraController::class, 'store'])->middleware('periodo.abierto');
+                Route::get('/compras/{id}', [CompraController::class, 'show']);
+                Route::put('/compras/{id}', [CompraController::class, 'update'])->middleware('periodo.abierto');
+                Route::delete('/compras/{id}', [CompraController::class, 'destroy'])->middleware('periodo.abierto');
+                Route::post('/compras/{id}/cancelar', [CompraController::class, 'cancel'])->middleware('periodo.abierto');
+                Route::get('/compras/{id}/recibo-pdf', [CompraController::class, 'generarReciboPDF']);
+                Route::get('/compras/{id}/contrato-pdf', [CompraController::class, 'generarContratoPDF']);
+                Route::post('/compras/{id}/sincronizar-caja', [CompraController::class, 'sincronizarCaja']);
+            });
 
             // Reportes de Compras
-            Route::get('/reportes/compras/pdf', [ReporteComprasController::class, 'generarPDF']);
+            Route::middleware('permiso:reportes')->group(function () {
+                Route::get('/reportes/compras/pdf', [ReporteComprasController::class, 'generarPDF']);
             Route::get('/reportes/compras/excel', [ReporteComprasController::class, 'generarExcel']);
             Route::get('/reportes/compras/vista-previa', [ReporteComprasController::class, 'vistaPrevia']);
 
@@ -586,52 +626,65 @@ Route::prefix('v1')->group(function () {
             Route::get('/reportes/fiscal/libro-compras/{formato?}', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'libroComprasFel'])->where('formato', 'json|pdf|excel');
             Route::get('/reportes/cumplimiento/monitoreo-transaccional/{formato?}', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'monitoreoTransaccional'])->where('formato', 'json|pdf|excel');
             Route::get('/reportes/cumplimiento/buro-credito/excel', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'buroCreditoExcel']);
+            });
 
             // Cotizaciones
-            Route::get('/cotizaciones', [\App\Http\Controllers\CotizacionController::class, 'index']);
-            Route::post('/cotizaciones', [\App\Http\Controllers\CotizacionController::class, 'store']);
-            Route::get('/cotizaciones/{id}', [\App\Http\Controllers\CotizacionController::class, 'show']);
-            Route::put('/cotizaciones/{id}', [\App\Http\Controllers\CotizacionController::class, 'update']);
-            Route::delete('/cotizaciones/{id}', [\App\Http\Controllers\CotizacionController::class, 'destroy']);
-            Route::get('/cotizaciones/{id}/pdf', [\App\Http\Controllers\CotizacionController::class, 'generarPDF']);
-            Route::post('/cotizaciones/{id}/convertir', [\App\Http\Controllers\CotizacionController::class, 'convertirAVenta']);
+            Route::middleware('permiso:cotizaciones')->group(function () {
+                Route::get('/cotizaciones', [\App\Http\Controllers\CotizacionController::class, 'index']);
+                Route::post('/cotizaciones', [\App\Http\Controllers\CotizacionController::class, 'store']);
+                Route::get('/cotizaciones/{id}', [\App\Http\Controllers\CotizacionController::class, 'show']);
+                Route::put('/cotizaciones/{id}', [\App\Http\Controllers\CotizacionController::class, 'update']);
+                Route::delete('/cotizaciones/{id}', [\App\Http\Controllers\CotizacionController::class, 'destroy']);
+                Route::get('/cotizaciones/{id}/pdf', [\App\Http\Controllers\CotizacionController::class, 'generarPDF']);
+                Route::post('/cotizaciones/{id}/convertir', [\App\Http\Controllers\CotizacionController::class, 'convertirAVenta']);
+            });
 
             // Caja
-            Route::get('/cajas', [CajaController::class, 'index']);
-            Route::get('/cajas/check-estado', [CajaController::class, 'checkEstado']);
-            Route::get('/cajas/todas-abiertas', [CajaController::class, 'todasAbiertas']);
-            Route::post('/cajas/abrir', [CajaController::class, 'abrir'])->middleware('periodo.abierto');
-            Route::post('/cajas/{id}/cerrar', [CajaController::class, 'cerrar'])->middleware('periodo.abierto');
-            // Nuevo endpoint REST para cierre de caja con opción de envío a bóveda
-            Route::post('/cash-registers/{id}/close', [CajaController::class, 'closeWithVault'])->middleware('periodo.abierto');
-            Route::get('/cajas/{id}/detalle', [CajaController::class, 'detalleCaja']);
-            Route::get('/cajas/{id}/movimientos', [CajaController::class, 'getMovimientos']);
-            Route::post('/cajas/movimientos', [CajaController::class, 'registrarMovimiento'])->middleware('periodo.abierto');
-            Route::post('/cajas/movimientos/{id}/anular', [CajaController::class, 'anularMovimiento'])->middleware('periodo.abierto');
+            Route::middleware('permiso:caja')->group(function () {
+                Route::get('/cajas', [CajaController::class, 'index']);
+                Route::get('/cajas/check-estado', [CajaController::class, 'checkEstado']);
+                Route::get('/cajas/todas-abiertas', [CajaController::class, 'todasAbiertas']);
+                Route::post('/cajas/abrir', [CajaController::class, 'abrir'])->middleware('periodo.abierto');
+                Route::post('/cajas/{id}/cerrar', [CajaController::class, 'cerrar'])->middleware('periodo.abierto');
+                // Nuevo endpoint REST para cierre de caja con opción de envío a bóveda
+                Route::post('/cash-registers/{id}/close', [CajaController::class, 'closeWithVault'])->middleware('periodo.abierto');
+                Route::get('/cajas/{id}/detalle', [CajaController::class, 'detalleCaja']);
+                Route::get('/cajas/{id}/movimientos', [CajaController::class, 'getMovimientos']);
+                Route::post('/cajas/movimientos', [CajaController::class, 'registrarMovimiento'])->middleware('periodo.abierto');
+                Route::post('/cajas/movimientos/{id}/anular', [CajaController::class, 'anularMovimiento'])->middleware('periodo.abierto');
+            });
 
             // Integración Caja-Bóveda: aprobación de movimientos pendientes (modo integrado)
-            Route::get('/boveda/movimientos-caja-pendientes', [BovedaController::class, 'movimientosCajaPendientes']);
-            Route::post('/boveda/movimientos-caja-pendientes/{id}/aprobar', [BovedaController::class, 'aprobarMovimientoCaja'])->middleware('periodo.abierto');
-            Route::post('/boveda/movimientos-caja-pendientes/{id}/rechazar', [BovedaController::class, 'rechazarMovimientoCaja']);
+            Route::middleware('permiso:boveda')->group(function () {
+                Route::get('/boveda/movimientos-caja-pendientes', [BovedaController::class, 'movimientosCajaPendientes']);
+                Route::post('/boveda/movimientos-caja-pendientes/{id}/aprobar', [BovedaController::class, 'aprobarMovimientoCaja'])->middleware('periodo.abierto');
+                Route::post('/boveda/movimientos-caja-pendientes/{id}/rechazar', [BovedaController::class, 'rechazarMovimientoCaja']);
+            });
 
             // Otros Gastos (tipos + movimientos diarios que afectan caja)
-            Route::get('/otros-gastos/tipos', [OtrosGastosController::class, 'indexTipos']);
-            Route::post('/otros-gastos/tipos', [OtrosGastosController::class, 'storeTipo']);
-            Route::put('/otros-gastos/tipos/{id}', [OtrosGastosController::class, 'updateTipo']);
-            Route::delete('/otros-gastos/tipos/{id}', [OtrosGastosController::class, 'destroyTipo']);
-            Route::get('/otros-gastos/movimientos', [OtrosGastosController::class, 'indexMovimientos']);
-            Route::post('/otros-gastos/movimientos', [OtrosGastosController::class, 'storeMovimiento'])->middleware('periodo.abierto');
-            Route::post('/otros-gastos/movimientos/{id}/anular', [OtrosGastosController::class, 'anularMovimiento'])->middleware('periodo.abierto');
-            Route::get('/otros-gastos/resumen-mes', [OtrosGastosController::class, 'resumenMes']);
-            Route::put('/cajas/{id}', [CajaController::class, 'update'])->middleware('periodo.abierto');
-            Route::patch('/cajas/{id}', [CajaController::class, 'update'])->middleware('periodo.abierto');
+            Route::middleware('permiso:otros_gastos')->group(function () {
+                Route::get('/otros-gastos/tipos', [OtrosGastosController::class, 'indexTipos']);
+                Route::post('/otros-gastos/tipos', [OtrosGastosController::class, 'storeTipo']);
+                Route::put('/otros-gastos/tipos/{id}', [OtrosGastosController::class, 'updateTipo']);
+                Route::delete('/otros-gastos/tipos/{id}', [OtrosGastosController::class, 'destroyTipo']);
+                Route::get('/otros-gastos/movimientos', [OtrosGastosController::class, 'indexMovimientos']);
+                Route::post('/otros-gastos/movimientos', [OtrosGastosController::class, 'storeMovimiento'])->middleware('periodo.abierto');
+                Route::post('/otros-gastos/movimientos/{id}/anular', [OtrosGastosController::class, 'anularMovimiento'])->middleware('periodo.abierto');
+                Route::get('/otros-gastos/resumen-mes', [OtrosGastosController::class, 'resumenMes']);
+            });
+            Route::middleware('permiso:caja')->group(function () {
+                Route::put('/cajas/{id}', [CajaController::class, 'update'])->middleware('periodo.abierto');
+                Route::patch('/cajas/{id}', [CajaController::class, 'update'])->middleware('periodo.abierto');
+            });
 
             // Reportes de Caja
-            Route::get('/reportes/caja/movimientos', [ReporteCajaController::class, 'reporteMovimientos']);
-            Route::get('/reportes/caja/consolidado', [ReporteCajaController::class, 'consolidado']);
-            Route::post('/reportes/caja/pdf', [ReporteCajaController::class, 'reportePDF']);
-            Route::post('/reportes/caja/consolidado-pdf', [ReporteCajaController::class, 'consolidadoPDF']);
-            Route::get('/reportes/caja/excel', [ReporteCajaController::class, 'exportarExcel']);
+            Route::middleware('permiso:reportes')->group(function () {
+                Route::get('/reportes/caja/movimientos', [ReporteCajaController::class, 'reporteMovimientos']);
+                Route::get('/reportes/caja/consolidado', [ReporteCajaController::class, 'consolidado']);
+                Route::post('/reportes/caja/pdf', [ReporteCajaController::class, 'reportePDF']);
+                Route::post('/reportes/caja/consolidado-pdf', [ReporteCajaController::class, 'consolidadoPDF']);
+                Route::get('/reportes/caja/excel', [ReporteCajaController::class, 'exportarExcel']);
+            });
 
             // Denominaciones y Monedas
             Route::get('/denominaciones', [DenominacionController::class, 'index']);
@@ -645,9 +698,11 @@ Route::prefix('v1')->group(function () {
             Route::post('/denominaciones/{id}/toggle', [DenominacionController::class, 'toggleDenominacion']);
 
             // Recibos (actualización y eliminación)
-            Route::put('/recibos/{id}', [ReciboController::class, 'update'])->middleware('periodo.abierto');
-            Route::patch('/recibos/{id}', [ReciboController::class, 'update'])->middleware('periodo.abierto');
-            Route::delete('/recibos/{id}', [ReciboController::class, 'destroy'])->middleware('periodo.abierto');
+            Route::middleware('permiso:recibos')->group(function () {
+                Route::put('/recibos/{id}', [ReciboController::class, 'update'])->middleware('periodo.abierto');
+                Route::patch('/recibos/{id}', [ReciboController::class, 'update'])->middleware('periodo.abierto');
+                Route::delete('/recibos/{id}', [ReciboController::class, 'destroy'])->middleware('periodo.abierto');
+            });
 
             // ========== CONFIGURACIONES DEL SISTEMA Y PLANTILLAS (EXCLUSIVO SUPERADMIN) ==========
             Route::middleware(['superadmin'])->group(function () {
@@ -673,20 +728,26 @@ Route::prefix('v1')->group(function () {
     // 🔒 Rutas de Descargas con Rate Limiting y Autenticación
     Route::middleware(['auth:sanctum', 'throttle.downloads'])->group(function () {
         // Rutas específicas de exportar ANTES de las rutas con parámetros {id}
-        Route::get('/ventas/exportar/excel', [\App\Http\Controllers\VentaController::class, 'exportarExcel']);
-        Route::get('/ventas/exportar/pdf', [\App\Http\Controllers\VentaController::class, 'exportarPDF']);
-        Route::get('/ventas/{id}/pdf', [\App\Http\Controllers\VentaController::class, 'generarPDF']);
-        Route::get('/creditos-prendarios/{id}/plan-pagos/pdf', [CreditoPrendarioController::class, 'descargarPlanPagos']);
-        Route::get('/creditos-prendarios/{id}/contrato/pdf', [CreditoPrendarioController::class, 'descargarContrato']);
-        Route::get('/creditos-prendarios/{id}/recibo/pdf', [CreditoPrendarioController::class, 'descargarRecibo']);
-        Route::get('/creditos-prendarios/{id}/historial-pagos/pdf', [CreditoPrendarioController::class, 'descargarHistorialPagos']);
-        Route::get('/recibos/{id}/pdf', [ReciboController::class, 'generarPDF']);
-        Route::get('/reportes/caja/excel', [ReporteCajaController::class, 'exportarExcel']);
-        Route::get('/bovedas/exportar', [BovedaController::class, 'exportarBovedas']);
-        Route::get('/bovedas/consolidacion/exportar', [BovedaController::class, 'exportarConsolidacion']);
-        Route::get('/bovedas/consolidacion/pdf', [BovedaController::class, 'exportarConsolidacionPDF']);
-        Route::get('/bovedas/{id}/exportar-movimientos', [BovedaController::class, 'exportarMovimientos']);
-        Route::get('/bovedas/{id}/exportar-movimientos-pdf', [BovedaController::class, 'exportarMovimientosPDF']);
+        Route::middleware('permiso:ventas')->group(function () {
+            Route::get('/ventas/exportar/excel', [\App\Http\Controllers\VentaController::class, 'exportarExcel']);
+            Route::get('/ventas/exportar/pdf', [\App\Http\Controllers\VentaController::class, 'exportarPDF']);
+            Route::get('/ventas/{id}/pdf', [\App\Http\Controllers\VentaController::class, 'generarPDF']);
+        });
+        Route::middleware('permiso:creditos')->group(function () {
+            Route::get('/creditos-prendarios/{id}/plan-pagos/pdf', [CreditoPrendarioController::class, 'descargarPlanPagos']);
+            Route::get('/creditos-prendarios/{id}/contrato/pdf', [CreditoPrendarioController::class, 'descargarContrato']);
+            Route::get('/creditos-prendarios/{id}/recibo/pdf', [CreditoPrendarioController::class, 'descargarRecibo']);
+            Route::get('/creditos-prendarios/{id}/historial-pagos/pdf', [CreditoPrendarioController::class, 'descargarHistorialPagos']);
+        });
+        Route::get('/recibos/{id}/pdf', [ReciboController::class, 'generarPDF'])->middleware('permiso:recibos');
+        Route::get('/reportes/caja/excel', [ReporteCajaController::class, 'exportarExcel'])->middleware('permiso:reportes');
+        Route::middleware('permiso:boveda')->group(function () {
+            Route::get('/bovedas/exportar', [BovedaController::class, 'exportarBovedas']);
+            Route::get('/bovedas/consolidacion/exportar', [BovedaController::class, 'exportarConsolidacion']);
+            Route::get('/bovedas/consolidacion/pdf', [BovedaController::class, 'exportarConsolidacionPDF']);
+            Route::get('/bovedas/{id}/exportar-movimientos', [BovedaController::class, 'exportarMovimientos']);
+            Route::get('/bovedas/{id}/exportar-movimientos-pdf', [BovedaController::class, 'exportarMovimientosPDF']);
+        });
     });
 
         // Rutas del Chatbot IA (requiere autenticación con rate limiting)
@@ -697,49 +758,51 @@ Route::prefix('v1')->group(function () {
 
         // ==================== CONTABILIDAD ====================
         Route::middleware('auth:sanctum')->prefix('contabilidad')->group(function () {
-            // Estado y diagnóstico de contabilidad
-            Route::get('/estado-sistema', [ContabilidadController::class, 'estadoSistema']);
+            Route::middleware('permiso:contabilidad')->group(function () {
+                // Estado y diagnóstico de contabilidad
+                Route::get('/estado-sistema', [ContabilidadController::class, 'estadoSistema']);
 
-            // Dashboard contable
-            Route::get('/dashboard', [ContabilidadController::class, 'dashboard']);
+                // Dashboard contable
+                Route::get('/dashboard', [ContabilidadController::class, 'dashboard']);
 
-            // Plan de cuentas (Nomenclatura)
-            Route::get('/nomenclatura', [ContabilidadController::class, 'nomenclatura']);
-            Route::get('/nomenclatura/arbol', [ContabilidadController::class, 'nomenclaturaArbol']);
-            Route::post('/nomenclatura', [ContabilidadController::class, 'crearCuenta']);
-            Route::put('/nomenclatura/{id}', [ContabilidadController::class, 'actualizarCuenta']);
+                // Plan de cuentas (Nomenclatura)
+                Route::get('/nomenclatura', [ContabilidadController::class, 'nomenclatura']);
+                Route::get('/nomenclatura/arbol', [ContabilidadController::class, 'nomenclaturaArbol']);
+                Route::post('/nomenclatura', [ContabilidadController::class, 'crearCuenta']);
+                Route::put('/nomenclatura/{id}', [ContabilidadController::class, 'actualizarCuenta']);
 
-            // Tipos de póliza
-            Route::get('/tipos-poliza', [ContabilidadController::class, 'tiposPoliza']);
+                // Tipos de póliza
+                Route::get('/tipos-poliza', [ContabilidadController::class, 'tiposPoliza']);
 
-            // Libro Diario (Asientos)
-            Route::get('/diario', [ContabilidadController::class, 'diario']);
-            Route::post('/diario', [DiarioContableController::class, 'store'])->middleware('periodo.abierto');
-            Route::get('/diario/{id}', [DiarioContableController::class, 'show']);
-            Route::get('/diario/{id}/pdf', [DiarioContableController::class, 'descargarPdf']);
-            Route::put('/diario/{id}', [DiarioContableController::class, 'update'])->middleware('periodo.abierto');
-            Route::delete('/diario/{id}', [DiarioContableController::class, 'destroy'])->middleware('periodo.abierto');
-            Route::post('/diario/{id}/anular', [DiarioContableController::class, 'anular'])->middleware('periodo.abierto');
+                // Libro Diario (Asientos)
+                Route::get('/diario', [ContabilidadController::class, 'diario']);
+                Route::post('/diario', [DiarioContableController::class, 'store'])->middleware('periodo.abierto');
+                Route::get('/diario/{id}', [DiarioContableController::class, 'show']);
+                Route::get('/diario/{id}/pdf', [DiarioContableController::class, 'descargarPdf']);
+                Route::put('/diario/{id}', [DiarioContableController::class, 'update'])->middleware('periodo.abierto');
+                Route::delete('/diario/{id}', [DiarioContableController::class, 'destroy'])->middleware('periodo.abierto');
+                Route::post('/diario/{id}/anular', [DiarioContableController::class, 'anular'])->middleware('periodo.abierto');
 
-            // Balance de comprobación
-            Route::get('/balance-comprobacion', [ContabilidadController::class, 'balanceComprobacion']);
-            Route::get('/balance-comprobacion/pdf', [ContabilidadController::class, 'balanceComprobacionPdf']);
+                // Balance de comprobación
+                Route::get('/balance-comprobacion', [ContabilidadController::class, 'balanceComprobacion']);
+                Route::get('/balance-comprobacion/pdf', [ContabilidadController::class, 'balanceComprobacionPdf']);
 
-            // Libro Mayor
-            Route::get('/libro-mayor', [ContabilidadController::class, 'libroMayor']);
-            Route::get('/libro-mayor/pdf', [ContabilidadController::class, 'libroMayorPdf']);
+                // Libro Mayor
+                Route::get('/libro-mayor', [ContabilidadController::class, 'libroMayor']);
+                Route::get('/libro-mayor/pdf', [ContabilidadController::class, 'libroMayorPdf']);
 
-            // Reportes PDF
-            Route::get('/libro-diario/pdf', [ContabilidadController::class, 'libroDiarioPdf']);
-            Route::get('/libro-diario/excel', [ContabilidadController::class, 'libroDiarioExcel']);
+                // Reportes PDF
+                Route::get('/libro-diario/pdf', [ContabilidadController::class, 'libroDiarioPdf']);
+                Route::get('/libro-diario/excel', [ContabilidadController::class, 'libroDiarioExcel']);
 
-            // Estado de Resultados
-            Route::get('/estado-resultados', [ContabilidadController::class, 'estadoResultados']);
-            Route::get('/estado-resultados/pdf', [ContabilidadController::class, 'estadoResultadosPdf']);
+                // Estado de Resultados
+                Route::get('/estado-resultados', [ContabilidadController::class, 'estadoResultados']);
+                Route::get('/estado-resultados/pdf', [ContabilidadController::class, 'estadoResultadosPdf']);
 
-            // Balance General
-            Route::get('/balance-general', [ContabilidadController::class, 'balanceGeneral']);
-            Route::get('/balance-general/pdf', [ContabilidadController::class, 'balanceGeneralPdf']);
+                // Balance General
+                Route::get('/balance-general', [ContabilidadController::class, 'balanceGeneral']);
+                Route::get('/balance-general/pdf', [ContabilidadController::class, 'balanceGeneralPdf']);
+            });
 
             // ========== CONTABILIDAD AVANZADA (FASE 1: CIERRES, FUENTES, PLANTILLAS, COMPARATIVOS) ==========
             Route::middleware(['modulo:contabilidad', 'permiso:contabilidad'])->group(function () {
@@ -1034,15 +1097,19 @@ Route::prefix('v1')->group(function () {
                 Route::post('/notificaciones/eliminar-todas', [\App\Http\Controllers\Operativos\OperativosController::class, 'eliminarNotificacionesBandeja']);
                 Route::post('/notificaciones/{id}/leer', [\App\Http\Controllers\Operativos\OperativosController::class, 'marcarNotificacionLeida']);
                 Route::post('/notificaciones/{id}/eliminar', [\App\Http\Controllers\Operativos\OperativosController::class, 'eliminarNotificacion']);
-                Route::get('/metas-mensuales/usuarios', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarUsuariosMetas']);
-                Route::get('/metas-mensuales', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarMetas']);
-                Route::post('/metas-mensuales', [\App\Http\Controllers\Operativos\OperativosController::class, 'guardarMeta']);
-                Route::get('/tickets-internos', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarTickets']);
-                Route::post('/tickets-internos', [\App\Http\Controllers\Operativos\OperativosController::class, 'crearTicket']);
+                Route::middleware('modulo:metas')->group(function () {
+                    Route::get('/metas-mensuales/usuarios', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarUsuariosMetas']);
+                    Route::get('/metas-mensuales', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarMetas']);
+                    Route::post('/metas-mensuales', [\App\Http\Controllers\Operativos\OperativosController::class, 'guardarMeta']);
+                });
+                Route::middleware('permiso:tickets')->group(function () {
+                    Route::get('/tickets-internos', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarTickets']);
+                    Route::post('/tickets-internos', [\App\Http\Controllers\Operativos\OperativosController::class, 'crearTicket']);
+                });
             });
 
             // ========== FASE 7: ALIAS RETROCOMPATIBLES CUMPLIMIENTO IVE / PLA AMPLIADO ==========
-            Route::middleware('auth:sanctum')->group(function () {
+            Route::middleware(['auth:sanctum', 'modulo:cumplimiento'])->group(function () {
                 Route::get('/cumplimiento-ampliado/rts', [\App\Http\Controllers\CumplimientoIveAmpliadoController::class, 'listarRts']);
                 Route::post('/cumplimiento-ampliado/rts', [\App\Http\Controllers\CumplimientoIveAmpliadoController::class, 'crearRts']);
                 Route::get('/cumplimiento-ampliado/estados-patrimoniales', [\App\Http\Controllers\CumplimientoIveAmpliadoController::class, 'listarEstadosPatrimoniales']);
@@ -1050,7 +1117,7 @@ Route::prefix('v1')->group(function () {
             });
 
             // ========== PARAMETRIZACIÓN DE CUENTAS ==========
-            Route::prefix('parametrizacion-cuentas')->group(function () {
+            Route::prefix('parametrizacion-cuentas')->middleware('permiso:contabilidad')->group(function () {
                 Route::get('/', [ParametrizacionCuentasController::class, 'index']);
                 Route::get('/operacion/{tipo}', [ParametrizacionCuentasController::class, 'getPorOperacion']);
                 Route::get('/tipos-operacion', [ParametrizacionCuentasController::class, 'getTiposOperacion']);
@@ -1062,7 +1129,7 @@ Route::prefix('v1')->group(function () {
             });
 
             // ========== ASIENTOS CONTABLES ==========
-            Route::prefix('asientos')->middleware('periodo.abierto')->group(function () {
+            Route::prefix('asientos')->middleware(['permiso:contabilidad', 'periodo.abierto'])->group(function () {
                 Route::get('/', [DiarioContableController::class, 'index']);
                 Route::post('/', [DiarioContableController::class, 'store']);
                 Route::get('/{id}', [DiarioContableController::class, 'show']);
@@ -1075,7 +1142,7 @@ Route::prefix('v1')->group(function () {
             });
 
             // ========== PARAMETRIZACIÓN DE MORA ==========
-            Route::prefix('parametrizacion-mora')->group(function () {
+            Route::prefix('parametrizacion-mora')->middleware('permiso:contabilidad')->group(function () {
                 Route::get('/', [\App\Http\Controllers\ParametrizacionMoraController::class, 'index']);
                 Route::get('/activa', [\App\Http\Controllers\ParametrizacionMoraController::class, 'activa']);
                 Route::post('/', [\App\Http\Controllers\ParametrizacionMoraController::class, 'store']);
@@ -1112,7 +1179,7 @@ Route::prefix('v1')->group(function () {
         });
 
         // ========== MIGRACIONES (SOLO SUPERADMIN) ==========
-        Route::middleware('auth:sanctum')->prefix('migraciones')->group(function () {
+        Route::middleware(['auth:sanctum', 'superadmin'])->prefix('migraciones')->group(function () {
              Route::get('/', [\App\Http\Controllers\MigracionController::class, 'index']);
              Route::get('/plantilla/{modelo}', [\App\Http\Controllers\MigracionController::class, 'downloadTemplate']);
              Route::post('/upload', [\App\Http\Controllers\MigracionController::class, 'upload']);
