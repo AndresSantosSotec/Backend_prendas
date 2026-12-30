@@ -9,6 +9,7 @@ use App\Http\Controllers\SucursalController;
 use App\Http\Controllers\GeoNamesController;
 use App\Http\Controllers\CategoriaProductoController;
 use App\Http\Controllers\PlanInteresCategoriaController;
+use App\Http\Controllers\MotorCreditosController;
 use App\Http\Controllers\CreditoPrendarioController;
 use App\Http\Controllers\BovedaController;
 use App\Http\Controllers\PrendaController;
@@ -118,14 +119,15 @@ Route::prefix('v1')->group(function () {
         Route::post('/auth/refresh-token', [AuthController::class, 'refreshToken']);
         Route::post('/auth/cambiar-sucursal', [AuthController::class, 'cambiarSucursal']);
 
-        // Notificaciones en tiempo real y configuración de biometría (sin scope de sucursal)
+        // Notificaciones en tiempo real (sin scope de sucursal)
         Route::get('/notificaciones', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarNotificaciones']);
         Route::post('/notificaciones/leer-todas', [\App\Http\Controllers\Operativos\OperativosController::class, 'marcarTodasNotificacionesLeidas']);
         Route::post('/notificaciones/eliminar-todas', [\App\Http\Controllers\Operativos\OperativosController::class, 'eliminarNotificacionesBandeja']);
         Route::post('/notificaciones/{id}/leer', [\App\Http\Controllers\Operativos\OperativosController::class, 'marcarNotificacionLeida']);
         Route::post('/notificaciones/{id}/eliminar', [\App\Http\Controllers\Operativos\OperativosController::class, 'eliminarNotificacion']);
-        Route::get('/biometria/estado', [\App\Http\Controllers\Operativos\OperativosController::class, 'estadoBiometria']);
-        Route::post('/biometria/configurar', [\App\Http\Controllers\Operativos\OperativosController::class, 'configurarBiometria']);
+        // Biometría desactivada temporalmente (sin lector USB en producción)
+        // Route::get('/biometria/estado', [\App\Http\Controllers\Operativos\OperativosController::class, 'estadoBiometria']);
+        // Route::post('/biometria/configurar', [\App\Http\Controllers\Operativos\OperativosController::class, 'configurarBiometria']);
 
         // Auditoría (solo superadmin - sin scope de sucursal; modulos-sistema delegable vía seguridad.gestionar_modulos)
         Route::prefix('auditoria')->group(function () {
@@ -255,7 +257,17 @@ Route::prefix('v1')->group(function () {
                 Route::post('/planes-interes/{id}/toggle-activo', [PlanInteresCategoriaController::class, 'toggleActivo']);
                 Route::post('/planes-interes/{id}/set-default', [PlanInteresCategoriaController::class, 'setDefault']);
                 Route::post('/planes-interes/{id}/calcular-proyeccion', [PlanInteresCategoriaController::class, 'calcularProyeccion']);
+
+                // Motor Universal de Créditos: Calendario Laboral y Feriados
+                Route::get('/motor-creditos/calendario', [MotorCreditosController::class, 'calendario']);
+                Route::put('/motor-creditos/calendario-laboral', [MotorCreditosController::class, 'guardarCalendarioLaboral']);
+                Route::post('/motor-creditos/feriados', [MotorCreditosController::class, 'crearFeriado']);
+                Route::delete('/motor-creditos/feriados/{id}', [MotorCreditosController::class, 'eliminarFeriado']);
             });
+
+            // Simulador a fecha futura (Motor Universal)
+            Route::post('/motor-creditos/simular-fecha-corte', [MotorCreditosController::class, 'simularFechaCorte'])
+                ->middleware('permiso:creditos,ver');
 
             // GeoNames (Guatemala) - sin scope porque son datos públicos de referencia
         });
@@ -349,10 +361,10 @@ Route::prefix('v1')->group(function () {
                 Route::post('/tickets-internos/{id}/comentarios', [\App\Http\Controllers\Operativos\OperativosController::class, 'agregarComentarioTicket']);
             });
 
-            // Verificación Biométrica / Huella Digital opcional (Fase 6)
-            Route::get('/biometria/clientes/{clienteId}', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarBiometriasCliente']);
-            Route::post('/biometria/enrolar', [\App\Http\Controllers\Operativos\OperativosController::class, 'enrolarBiometria']);
-            Route::post('/biometria/verificar', [\App\Http\Controllers\Operativos\OperativosController::class, 'verificarBiometria']);
+            // Verificación Biométrica / Huella Digital desactivada temporalmente
+            // Route::get('/biometria/clientes/{clienteId}', [\App\Http\Controllers\Operativos\OperativosController::class, 'listarBiometriasCliente']);
+            // Route::post('/biometria/enrolar', [\App\Http\Controllers\Operativos\OperativosController::class, 'enrolarBiometria']);
+            // Route::post('/biometria/verificar', [\App\Http\Controllers\Operativos\OperativosController::class, 'verificarBiometria']);
 
             Route::middleware('permiso:creditos')->group(function () {
                 Route::post('/creditos-prendarios/{id}/pagar', [CreditoPrendarioController::class, 'pagar'])->middleware('periodo.abierto');

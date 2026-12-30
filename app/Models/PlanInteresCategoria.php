@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Schema;
 use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -74,6 +75,7 @@ class PlanInteresCategoria extends Model
         'activo',
         'es_default',
         'orden',
+        'reglas_motor_json',
     ];
 
     protected $casts = [
@@ -98,6 +100,7 @@ class PlanInteresCategoria extends Model
         'activo' => 'boolean',
         'es_default' => 'boolean',
         'orden' => 'integer',
+        'reglas_motor_json' => 'array',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
         'deleted_at' => 'datetime',
@@ -117,6 +120,15 @@ class PlanInteresCategoria extends Model
             // Generar código si no existe
             if (empty($plan->codigo)) {
                 $plan->codigo = $plan->generarCodigo();
+            }
+
+            // Blindaje zero-downtime si el código sube antes de correr php artisan migrate
+            static $tieneReglasMotor = null;
+            if ($tieneReglasMotor === null) {
+                $tieneReglasMotor = Schema::hasColumn('planes_interes_categoria', 'reglas_motor_json');
+            }
+            if (!$tieneReglasMotor) {
+                unset($plan->reglas_motor_json);
             }
 
             // Nota: el es_default de la tabla principal ya no se usa para multi-categoría.

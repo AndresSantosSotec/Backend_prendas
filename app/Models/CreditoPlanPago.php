@@ -20,6 +20,7 @@ class CreditoPlanPago extends Model
         'fecha_vencimiento',
         'fecha_pago',
         'estado',
+        'puntualidad',
         'capital_proyectado',
         'interes_proyectado',
         'mora_proyectada',
@@ -77,6 +78,7 @@ class CreditoPlanPago extends Model
         'tasa_mora_aplicada' => 'decimal:2',
         'mora_monto_fijo_aplicado' => 'decimal:2',
         'tasa_interes_aplicada' => 'decimal:2',
+        'puntualidad' => 'integer',
         'permite_pago_parcial' => 'boolean',
         'es_cuota_gracia' => 'boolean',
     ];

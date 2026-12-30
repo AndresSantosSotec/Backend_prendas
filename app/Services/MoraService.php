@@ -129,11 +129,13 @@ class MoraService
 
         $credito->mora_generada = round($sumMoraGenerada, 2);
         $credito->dias_mora = $diasMoraMax;
-        if ($diasMoraMax > 0 && !in_array($credito->estado, ['vigente', 'vencido', 'en_mora'])) {
-            // Solo cambiar a en_mora si el crédito está en un estado que permite mora
-            if (in_array($credito->estado, ['vigente', 'vencido'])) {
-                $credito->estado = 'en_mora';
-            }
+        $estadosProtegidos = ['pagado', 'cancelado', 'incobrable', 'liquidado', 'rematado', 'en_remate', 'adjudicado', 'judicial'];
+        if (
+            $diasMoraMax > 0
+            && !in_array($credito->estado, $estadosProtegidos, true)
+            && in_array($credito->estado, ['vigente', 'vencido'], true)
+        ) {
+            $credito->estado = 'en_mora';
         }
         $credito->save();
 

@@ -110,4 +110,36 @@ class ConfiguracionSistema extends Model
     {
         static::establecer('biometria_habilitada', $activa, 'boolean');
     }
+
+    /**
+     * Verifica si el Motor Universal de Créditos (universal_v1) está habilitado globalmente.
+     */
+    public static function motorUniversalHabilitado(): bool
+    {
+        return (bool) static::obtener('creditos_motor_universal_habilitado', false);
+    }
+
+    /**
+     * Verifica si el desglose de IVA (1.12) sobre intereses y mora está activo.
+     */
+    public static function ivaInteresesMoraActivo(): bool
+    {
+        return (bool) static::obtener('creditos_iva_intereses_mora', false);
+    }
+
+    /**
+     * Verifica si la validación estricta anti-sobrepago está activa.
+     */
+    public static function validarAntisobrepagoEstricto(): bool
+    {
+        return (bool) static::obtener('creditos_validar_antisobrepago_estricto', false);
+    }
+
+    /**
+     * Verifica si el calendario laboral y feriados está activo globalmente.
+     */
+    public static function calendarioFeriadosActivo(): bool
+    {
+        return (bool) static::obtener('creditos_calendario_feriados_activo', false);
+    }
 }

@@ -20,6 +20,7 @@ use App\Services\CajaService;
 use App\Services\Contabilidad\PeriodoContableService;
 use App\Services\Bancos\NumeroALetrasService;
 use App\Services\ContabilidadAutomaticaService;
+use App\Services\Creditos\CreditEngineResolver;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -476,6 +477,17 @@ class DesembolsoMixtoService
             ];
             if (Schema::hasColumn('creditos_prendarios', 'clasificacion_desembolso')) {
                 $datosActualizar['clasificacion_desembolso'] = $clasificacion;
+            }
+            if (
+                Schema::hasColumn('creditos_prendarios', 'reglas_calculo_json')
+                && $credito->reglas_calculo_json === null
+                && $credito->plan_interes_id
+            ) {
+                $snapshotMotor = app(CreditEngineResolver::class)
+                    ->construirSnapshotParaDesembolso($credito->planInteres);
+                if ($snapshotMotor !== null) {
+                    $datosActualizar['reglas_calculo_json'] = $snapshotMotor;
+                }
             }
             $credito->update($datosActualizar);
 

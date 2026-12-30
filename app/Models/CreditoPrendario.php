@@ -54,6 +54,15 @@ class CreditoPrendario extends Model
             if (!$tieneDescuento) {
                 unset($credito->porcentaje_descuento_interes, $credito->descuento_interes_motivo);
             }
+
+            // Blindaje zero-downtime si el código sube antes de correr php artisan migrate
+            static $tieneReglasCalculo = null;
+            if ($tieneReglasCalculo === null) {
+                $tieneReglasCalculo = Schema::hasColumn('creditos_prendarios', 'reglas_calculo_json');
+            }
+            if (!$tieneReglasCalculo) {
+                unset($credito->reglas_calculo_json);
+            }
         });
     }
 
@@ -116,6 +125,7 @@ class CreditoPrendario extends Model
         'refrendos_maximos',
         'permite_refrendo',
         'fecha_ultimo_refrendo',
+        'reglas_calculo_json',
     ];
 
     protected $casts = [
@@ -149,6 +159,7 @@ class CreditoPrendario extends Model
         'requiere_renovacion' => 'boolean',
         'permite_refrendo' => 'boolean',
         'fecha_ultimo_refrendo' => 'datetime',
+        'reglas_calculo_json' => 'array',
     ];
 
     // Relaciones
@@ -218,6 +229,21 @@ class CreditoPrendario extends Model
     public function refrendos()
     {
         return $this->hasMany(Refrendo::class, 'credito_id')->orderBy('numero_refrendo', 'asc');
+    }
+
+    public function atributos()
+    {
+        return $this->hasMany(CreditoAtributo::class, 'credito_id');
+    }
+
+    public function bitacoraPlanPagos()
+    {
+        return $this->hasMany(BitacoraPlanPago::class, 'credito_id')->orderBy('created_at', 'desc');
+    }
+
+    public function moraCondonacionLogs()
+    {
+        return $this->hasMany(MoraCondonacionLog::class, 'credito_id')->orderBy('created_at', 'desc');
     }
 
     /**

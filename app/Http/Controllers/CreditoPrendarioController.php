@@ -17,6 +17,7 @@ use App\Models\PlanInteresCategoria;
 use App\Models\ConfiguracionSistema;
 use App\Services\CajaService;
 use App\Services\ContabilidadAutomaticaService;
+use App\Services\Creditos\CreditEngineResolver;
 use App\Enums\EstadoCredito;
 use App\Enums\EstadoPrenda;
 use Illuminate\Http\Request;
@@ -556,6 +557,14 @@ class CreditoPrendarioController extends Controller
                     'tiene_fecha_primer_pago' => $request->has('fecha_primer_pago'),
                     'valor' => $request->input('fecha_primer_pago'),
                 ]);
+            }
+
+            $creditoSnapshotMotor = null;
+            if (!$usaDesembolsoPorMedios && isset($plan)) {
+                $creditoSnapshotMotor = app(CreditEngineResolver::class)->construirSnapshotParaDesembolso($plan);
+                if ($creditoSnapshotMotor !== null) {
+                    $datosCredito['reglas_calculo_json'] = $creditoSnapshotMotor;
+                }
             }
 
             $credito = CreditoPrendario::create($datosCredito);
@@ -1237,6 +1246,7 @@ class CreditoPrendarioController extends Controller
             'mora_monto_fijo' => $credito->mora_monto_fijo ? (float) $credito->mora_monto_fijo : null,
             'plazo_dias' => $credito->plazo_dias,
             'dias_mora' => $diasMoraFmt,
+            'reglas_calculo_json' => $credito->reglas_calculo_json,
             'prendas' => $credito->prendas->map(function ($prenda) {
                 return [
                     'id' => (string) $prenda->id,
@@ -2209,12 +2219,20 @@ class CreditoPrendarioController extends Controller
             ]);
 
             // Actualizar crédito
-            $credito->update([
+            $datosDesembolso = [
                 'estado' => 'vigente',
                 'fecha_desembolso' => now(),
                 'monto_desembolsado' => $credito->monto_aprobado,
                 'cajero_id' => Auth::id(),
-            ]);
+            ];
+            if ($credito->reglas_calculo_json === null && $credito->plan_interes_id) {
+                $snapshotMotor = app(CreditEngineResolver::class)
+                    ->construirSnapshotParaDesembolso($credito->planInteres);
+                if ($snapshotMotor !== null) {
+                    $datosDesembolso['reglas_calculo_json'] = $snapshotMotor;
+                }
+            }
+            $credito->update($datosDesembolso);
 
             // Recalcular saldos desde kardex
             $credito->recalcularSaldosDesdeKardex();

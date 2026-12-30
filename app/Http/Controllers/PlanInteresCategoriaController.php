@@ -200,6 +200,7 @@ class PlanInteresCategoriaController extends Controller
             'activo' => 'boolean',
             'es_default' => 'boolean',
             'orden' => 'nullable|integer|min:0',
+            'reglas_motor_json' => 'nullable|array',
         ]);
 
         if ($validator->fails()) {
@@ -349,6 +350,7 @@ class PlanInteresCategoriaController extends Controller
             'activo' => 'boolean',
             'es_default' => 'boolean',
             'orden' => 'nullable|integer|min:0',
+            'reglas_motor_json' => 'nullable|array',
         ]);
 
         if ($validator->fails()) {
