@@ -23,7 +23,9 @@ class PoblarDemoDesdeSqlCommand extends Command
      */
     private const EXCLUDED_TABLES = [
         'auditoria_logs',
+        'auditoria_creditos',
         'system_error_logs',
+        'prenda_imagenes',
         'migrations',
         'cache',
         'cache_locks',
