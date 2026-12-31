@@ -245,6 +245,9 @@ Route::prefix('v1')->group(function () {
                 Route::get('/clientes/consulta-nit/{nit}', [ClienteController::class, 'consultaNit']);
                 Route::get('/clientes/consulta-cui/{cui}', [ClienteController::class, 'consultaCui']);
                 Route::get('/clientes/reporte', [ClienteController::class, 'reporte']);
+                Route::get('/clientes/reportes/{tipo}/{formato?}', [\App\Http\Controllers\ReporteClientesController::class, 'generar'])
+                    ->where('tipo', 'directorio|cartera|mora|vip_ranking|kyc_ive|altas_inactivos')
+                    ->where('formato', 'json|pdf|excel');
                 Route::post('/clientes/toggle-masivo', [ClienteController::class, 'toggleMasivo']);
                 Route::get('/clientes/borradores', [ClienteBorradorController::class, 'index']);
                 Route::post('/clientes/borradores', [ClienteBorradorController::class, 'store']);
@@ -254,6 +257,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('/clientes/{id}', [ClienteController::class, 'show']);
                 Route::get('/clientes/{id}/ficha', [ClienteController::class, 'ficha']);
                 Route::post('/clientes/{id}/ficha/pdf', [ClienteController::class, 'descargarFichaCliente']);
+                Route::post('/clientes/{id}/feic/pdf', [ClienteController::class, 'descargarFeicCliente']);
                 Route::get('/clientes/{id}/creditos-prendarios', [ClienteController::class, 'creditosPrendarios']);
                 Route::post('/clientes', [ClienteController::class, 'store']);
                 Route::put('/clientes/{id}', [ClienteController::class, 'update']);
@@ -664,6 +668,10 @@ Route::prefix('v1')->group(function () {
             Route::get('/reportes/fiscal/libro-compras/{formato?}', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'libroComprasFel'])->where('formato', 'json|pdf|excel');
             Route::get('/reportes/cumplimiento/monitoreo-transaccional/{formato?}', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'monitoreoTransaccional'])->where('formato', 'json|pdf|excel');
             Route::get('/reportes/cumplimiento/buro-credito/excel', [\App\Http\Controllers\ReporteBancosFiscalController::class, 'buroCreditoExcel']);
+            Route::get('/reportes/cumplimiento/buro/config', [\App\Http\Controllers\BuroCreditoController::class, 'configuracion']);
+            Route::put('/reportes/cumplimiento/buro/config', [\App\Http\Controllers\BuroCreditoController::class, 'guardarConfiguracion']);
+            Route::post('/reportes/cumplimiento/buro/crediref', [\App\Http\Controllers\BuroCreditoController::class, 'crediref']);
+            Route::post('/reportes/cumplimiento/buro/transunion', [\App\Http\Controllers\BuroCreditoController::class, 'transunion']);
             });
 
             // Cotizaciones
@@ -1205,6 +1213,7 @@ Route::prefix('v1')->group(function () {
             Route::post('/estados-patrimoniales', [\App\Http\Controllers\CumplimientoIveAmpliadoController::class, 'guardarEstadoPatrimonial']);
             Route::get('/estados-patrimoniales/{id}/pdf', [\App\Http\Controllers\CumplimientoIveAmpliadoController::class, 'estadoPatrimonialPdf']);
             Route::get('/pep-cpe/{formato?}', [\App\Http\Controllers\CumplimientoIveAmpliadoController::class, 'pepCpe'])->where('formato', 'json|pdf|excel');
+            Route::get('/clientes/{id}/feic/pdf', [\App\Http\Controllers\CumplimientoIveAmpliadoController::class, 'feicClientePdf'])->whereNumber('id');
             Route::get('/rts-exportar/excel', [\App\Http\Controllers\CumplimientoIveAmpliadoController::class, 'exportarRtsExcel']);
             Route::get('/rts', [\App\Http\Controllers\CumplimientoIveAmpliadoController::class, 'listarRts']);
             Route::post('/rts', [\App\Http\Controllers\CumplimientoIveAmpliadoController::class, 'crearRts']);

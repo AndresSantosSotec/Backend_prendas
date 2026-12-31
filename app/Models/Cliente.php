@@ -19,8 +19,11 @@ class Cliente extends Model
         'codigo_cliente',
         'nombres',
         'apellidos',
+        'apellido_casada',
         'dpi',
         'nit',
+        'no_igss',
+        'nacionalidad',
         'fecha_nacimiento',
         'genero',
         'estado_civil',
@@ -153,6 +156,21 @@ class Cliente extends Model
     public function referencias()
     {
         return $this->hasMany(ClienteReferencia::class, 'cliente_id');
+    }
+
+    public function pep()
+    {
+        return $this->hasOne(CliPep::class, 'id_cliente');
+    }
+
+    public function complementosPep()
+    {
+        return $this->hasMany(ClienteComplementoPep::class, 'id_cliente');
+    }
+
+    public function sucursalRelacion()
+    {
+        return $this->belongsTo(Sucursal::class, 'sucursal', 'codigo');
     }
 }
 

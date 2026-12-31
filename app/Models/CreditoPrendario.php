@@ -74,6 +74,7 @@ class CreditoPrendario extends Model
         'cajero_id',
         'tasador_id',
         'plan_interes_id',
+        'destino_credito_id',
         'estado',
         'fecha_solicitud',
         'fecha_analisis',

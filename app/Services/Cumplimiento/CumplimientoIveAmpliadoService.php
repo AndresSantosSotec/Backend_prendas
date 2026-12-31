@@ -179,20 +179,51 @@ class CumplimientoIveAmpliadoService
         return $registro->load(['sucursal:id,nombre', 'usuario:id,name']);
     }
 
-    // ==================== 7.2 PEP Y CPE ====================
+    // ==================== 7.2 PEP, CPE Y VINCULADOS PEP ====================
 
     public function listarPepCpe(array $filtros = []): array
     {
         $tipo = strtoupper(trim((string) ($filtros['tipo'] ?? 'TODOS')));
         $buscar = !empty($filtros['buscar']) ? trim(mb_strtolower((string) $filtros['buscar'])) : null;
 
-        $q = Cliente::query()->where(function ($sub) use ($tipo) {
+        $tieneTablaPep = Schema::hasTable('cli_pep');
+        $tieneTablaComp = Schema::hasTable('cli_complementos_pep');
+
+        $relaciones = [];
+        if ($tieneTablaPep) {
+            $relaciones[] = 'pep';
+        }
+        if ($tieneTablaComp) {
+            $relaciones[] = 'complementosPep';
+        }
+
+        $q = Cliente::query()->with($relaciones);
+        if (Schema::hasColumn('clientes', 'eliminado')) {
+            $q->where('eliminado', false);
+        }
+
+        $q->where(function ($sub) use ($tipo, $tieneTablaPep, $tieneTablaComp) {
             if ($tipo === 'PEP') {
                 $sub->where('es_pep', true);
+                if ($tieneTablaPep) {
+                    $sub->orWhereHas('pep');
+                }
             } elseif ($tipo === 'CPE') {
                 $sub->where('es_cpe', true);
+            } elseif ($tipo === 'VINCULADO_PEP') {
+                if ($tieneTablaComp) {
+                    $sub->whereHas('complementosPep');
+                } else {
+                    $sub->whereRaw('1 = 0');
+                }
             } else {
                 $sub->where('es_pep', true)->orWhere('es_cpe', true);
+                if ($tieneTablaPep) {
+                    $sub->orWhereHas('pep');
+                }
+                if ($tieneTablaComp) {
+                    $sub->orWhereHas('complementosPep');
+                }
             }
         });
 
@@ -218,11 +249,73 @@ class CumplimientoIveAmpliadoService
         $filas = [];
         foreach ($clientes as $c) {
             $nombre = trim($c->nombres . ' ' . $c->apellidos);
-            if ($buscar && !str_contains(mb_strtolower($nombre), $buscar) && !str_contains(mb_strtolower((string) $c->dpi), $buscar) && !str_contains(mb_strtolower((string) $c->nit), $buscar) && !str_contains(mb_strtolower((string) $c->cargo_pep_cpe), $buscar)) {
-                continue;
+            $pepReg = $tieneTablaPep && $c->relationLoaded('pep') ? $c->pep : null;
+            $complementos = $tieneTablaComp && $c->relationLoaded('complementosPep') ? $c->complementosPep : collect();
+
+            $esPep = (bool) $c->es_pep || $pepReg !== null;
+            $esCpe = (bool) $c->es_cpe;
+            $tieneParentesco = $complementos->contains(fn ($comp) => strtolower((string) $comp->tipo) === 'parentesco');
+            $tieneAsociado = $complementos->contains(fn ($comp) => strtolower((string) $comp->tipo) === 'asociado');
+
+            $entidadPep = (string) ($pepReg?->entidad ?? '');
+            $puestoPep = (string) ($pepReg?->puesto ?? '');
+            $paisEntidadPep = (string) ($pepReg?->paisEntidad ?? '');
+            $origenRiqueza = (string) ($pepReg?->origen ?? '');
+
+            $partesVinculo = [];
+            foreach ($complementos as $comp) {
+                $nombreComp = trim(implode(' ', array_filter([
+                    $comp->primerNombre ?? '',
+                    $comp->segundoNombre ?? '',
+                    $comp->primerApellido ?? '',
+                    $comp->segundoApellido ?? '',
+                ])));
+                if (strtolower((string) $comp->tipo) === 'parentesco') {
+                    $par = trim((string) ($comp->parentesco ?? ''));
+                    $partesVinculo[] = 'Parentesco' . ($par !== '' ? " ({$par})" : '') . ": {$nombreComp}";
+                } elseif (strtolower((string) $comp->tipo) === 'asociado') {
+                    $mot = strtolower((string) ($comp->motivoAsociacion ?? '')) === 'otros'
+                        ? trim((string) ($comp->detalleOtro ?? 'otros'))
+                        : trim((string) ($comp->motivoAsociacion ?? ''));
+                    $partesVinculo[] = 'Asociado' . ($mot !== '' ? " ({$mot})" : '') . ": {$nombreComp}";
+                }
             }
+            $vinculosPep = implode(' · ', $partesVinculo);
+
+            $cargoResumen = trim((string) ($c->cargo_pep_cpe ?? ''));
+            if ($cargoResumen === '') {
+                $cargoResumen = trim(implode(' - ', array_filter([$puestoPep, $entidadPep])));
+            }
+
+            if ($buscar) {
+                $hay = str_contains(mb_strtolower($nombre), $buscar)
+                    || str_contains(mb_strtolower((string) $c->dpi), $buscar)
+                    || str_contains(mb_strtolower((string) $c->nit), $buscar)
+                    || str_contains(mb_strtolower($cargoResumen), $buscar)
+                    || str_contains(mb_strtolower($entidadPep), $buscar)
+                    || str_contains(mb_strtolower($puestoPep), $buscar)
+                    || str_contains(mb_strtolower($origenRiqueza), $buscar)
+                    || str_contains(mb_strtolower($vinculosPep), $buscar);
+                if (!$hay) {
+                    continue;
+                }
+            }
+
+            $etiquetas = [];
+            if ($esPep) {
+                $etiquetas[] = 'PEP';
+            }
+            if ($esCpe) {
+                $etiquetas[] = 'CPE';
+            }
+            if ($tieneParentesco) {
+                $etiquetas[] = 'Parentesco PEP';
+            }
+            if ($tieneAsociado) {
+                $etiquetas[] = 'Asociado PEP';
+            }
+
             $res = $creditosResumen[$c->id] ?? ['total_creditos' => 0, 'monto_acumulado' => 0.0];
-            $clasificacion = ($c->es_pep && $c->es_cpe) ? 'PEP / CPE' : ($c->es_pep ? 'PEP' : 'CPE');
 
             $filas[] = [
                 'id' => $c->id,
@@ -230,10 +323,17 @@ class CumplimientoIveAmpliadoService
                 'dpi' => (string) ($c->dpi ?? ''),
                 'nit' => (string) ($c->nit ?? ''),
                 'telefono' => (string) ($c->telefono ?? ''),
-                'es_pep' => (bool) $c->es_pep,
-                'es_cpe' => (bool) $c->es_cpe,
-                'clasificacion' => $clasificacion,
-                'cargo_pep_cpe' => (string) ($c->cargo_pep_cpe ?? ''),
+                'es_pep' => $esPep,
+                'es_cpe' => $esCpe,
+                'tiene_parentesco_pep' => $tieneParentesco,
+                'tiene_asociado_pep' => $tieneAsociado,
+                'clasificacion' => implode(' / ', $etiquetas),
+                'cargo_pep_cpe' => $cargoResumen,
+                'entidad_pep' => $entidadPep,
+                'puesto_pep' => $puestoPep,
+                'pais_entidad_pep' => $paisEntidadPep,
+                'origen_riqueza' => $origenRiqueza,
+                'vinculos_pep' => $vinculosPep,
                 'sucursal' => (string) ($c->sucursal ?? '—'),
                 'total_creditos' => $res['total_creditos'],
                 'monto_acumulado' => $res['monto_acumulado'],
@@ -245,6 +345,7 @@ class CumplimientoIveAmpliadoService
                 'total' => count($filas),
                 'pep' => count(array_filter($filas, fn ($f) => $f['es_pep'])),
                 'cpe' => count(array_filter($filas, fn ($f) => $f['es_cpe'])),
+                'vinculados_pep' => count(array_filter($filas, fn ($f) => $f['tiene_parentesco_pep'] || $f['tiene_asociado_pep'])),
                 'monto_total' => round(array_sum(array_column($filas, 'monto_acumulado')), 2),
             ],
             'data' => $filas,
@@ -436,6 +537,18 @@ class CumplimientoIveAmpliadoService
             }
         }
 
+        // Conjuntos de clientes con ficha detallada PEP o vínculos PEP activos
+        $clientesPepDetalle = [];
+        if (Schema::hasTable('cli_pep')) {
+            $pepIds = DB::table('cli_pep')->whereNull('deleted_at')->pluck('id_cliente')->all();
+            $clientesPepDetalle = array_fill_keys(array_map('intval', $pepIds), true);
+        }
+        $clientesVinculadosPep = [];
+        if (Schema::hasTable('cli_complementos_pep')) {
+            $vincIds = DB::table('cli_complementos_pep')->whereNull('deleted_at')->pluck('id_cliente')->all();
+            $clientesVinculadosPep = array_fill_keys(array_map('intval', $vincIds), true);
+        }
+
         $items = [];
 
         // 1. Movimientos de créditos prendarios
@@ -456,6 +569,7 @@ class CumplimientoIveAmpliadoService
                     'm.forma_pago',
                     'm.monto_total',
                     'c.numero_credito',
+                    'c.cliente_id',
                     'cli.nombres',
                     'cli.apellidos',
                     'cli.dpi',
@@ -474,7 +588,10 @@ class CumplimientoIveAmpliadoService
             foreach ($qm->orderByDesc('m.fecha_movimiento')->get() as $m) {
                 $modalidad = $this->normalizarModalidad((string) $m->tipo_movimiento);
                 $formaPago = $this->normalizarFormaPago((string) ($m->forma_pago ?? 'efectivo'));
-                $tipoCliente = $this->clasificarTipoCliente((bool) $m->es_pep, (bool) $m->es_cpe, (string) ($m->dpi ?? ''), $empleadosPorDpi);
+                $clienteIdInt = (int) ($m->cliente_id ?? 0);
+                $esPepOp = (bool) $m->es_pep || ($clienteIdInt > 0 && isset($clientesPepDetalle[$clienteIdInt]));
+                $esVincOp = $clienteIdInt > 0 && isset($clientesVinculadosPep[$clienteIdInt]);
+                $tipoCliente = $this->clasificarTipoCliente($esPepOp, (bool) $m->es_cpe, $esVincOp, (string) ($m->dpi ?? ''), $empleadosPorDpi);
                 $clienteNombre = trim(($m->nombres ?? '') . ' ' . ($m->apellidos ?? '')) ?: '—';
 
                 $items[] = [
@@ -520,6 +637,7 @@ class CumplimientoIveAmpliadoService
                 'v.id',
                 DB::raw("{$colFecha} as fecha_op"),
                 'v.codigo_venta',
+                'v.cliente_id',
                 DB::raw("{$colTotal} as monto_op"),
                 DB::raw("{$colMetodo} as metodo_op"),
                 'v.cliente_nombre',
@@ -534,7 +652,10 @@ class CumplimientoIveAmpliadoService
 
             foreach ($qv->orderByDesc('fecha_op')->get() as $v) {
                 $formaPago = $this->normalizarFormaPago((string) ($v->metodo_op ?? 'efectivo'));
-                $tipoCliente = $this->clasificarTipoCliente((bool) $v->es_pep, (bool) $v->es_cpe, (string) ($v->dpi ?? ''), $empleadosPorDpi);
+                $clienteIdInt = (int) ($v->cliente_id ?? 0);
+                $esPepOp = (bool) $v->es_pep || ($clienteIdInt > 0 && isset($clientesPepDetalle[$clienteIdInt]));
+                $esVincOp = $clienteIdInt > 0 && isset($clientesVinculadosPep[$clienteIdInt]);
+                $tipoCliente = $this->clasificarTipoCliente($esPepOp, (bool) $v->es_cpe, $esVincOp, (string) ($v->dpi ?? ''), $empleadosPorDpi);
                 $clienteNombre = trim(($v->nombres ?? '') . ' ' . ($v->apellidos ?? '')) ?: (string) ($v->cliente_nombre ?? 'Consumidor Final');
 
                 $items[] = [
@@ -633,13 +754,16 @@ class CumplimientoIveAmpliadoService
         };
     }
 
-    private function clasificarTipoCliente(bool $esPep, bool $esCpe, string $dpi, array $empleadosPorDpi): string
+    private function clasificarTipoCliente(bool $esPep, bool $esCpe, bool $esVinculadoPep, string $dpi, array $empleadosPorDpi): string
     {
         if ($esPep) {
             return 'PEP';
         }
         if ($esCpe) {
             return 'CPE';
+        }
+        if ($esVinculadoPep) {
+            return 'Vinculado PEP';
         }
         $dpiNorm = preg_replace('/\D+/', '', $dpi);
         if ($dpiNorm !== '' && isset($empleadosPorDpi[$dpiNorm])) {

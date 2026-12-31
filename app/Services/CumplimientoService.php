@@ -288,7 +288,17 @@ class CumplimientoService
         $busqueda = !empty($filtros['buscar']) ? trim(mb_strtolower($filtros['buscar'])) : null;
         $sucursalId = !empty($filtros['sucursal_id']) ? (int) $filtros['sucursal_id'] : null;
 
-        $query = Cliente::query();
+        $tieneTablaPep = Schema::hasTable('cli_pep');
+        $tieneTablaComp = Schema::hasTable('cli_complementos_pep');
+        $relaciones = [];
+        if ($tieneTablaPep) {
+            $relaciones[] = 'pep';
+        }
+        if ($tieneTablaComp) {
+            $relaciones[] = 'complementosPep';
+        }
+
+        $query = Cliente::query()->with($relaciones);
         if (Schema::hasColumn('clientes', 'eliminado')) {
             $query->where('eliminado', false);
         }
@@ -305,7 +315,7 @@ class CumplimientoService
 
         $clientes = $query->orderBy('created_at', 'desc')->get();
 
-        $evaluados = $clientes->map(function ($cliente) {
+        $evaluados = $clientes->map(function ($cliente) use ($tieneTablaPep, $tieneTablaComp) {
             $dpiValido = !empty($cliente->dpi) && strlen(preg_replace('/\D/', '', (string) $cliente->dpi)) >= 13;
             $tieneNit = !empty($cliente->nit);
             $tieneTelefono = !empty($cliente->telefono);
@@ -333,6 +343,30 @@ class CumplimientoService
                 $riesgoKyc = 'ALTO';
             }
 
+            $pepReg = $tieneTablaPep && $cliente->relationLoaded('pep') ? $cliente->pep : null;
+            $complementos = $tieneTablaComp && $cliente->relationLoaded('complementosPep') ? $cliente->complementosPep : collect();
+            $esPep = (bool) ($cliente->es_pep ?? false) || $pepReg !== null;
+            $esCpe = (bool) ($cliente->es_cpe ?? false);
+            $tieneParentescoPep = $complementos->contains(fn ($comp) => strtolower((string) $comp->tipo) === 'parentesco');
+            $tieneAsociadoPep = $complementos->contains(fn ($comp) => strtolower((string) $comp->tipo) === 'asociado');
+            $detallePepCompleto = !$esPep
+                || ($pepReg !== null && trim((string) $pepReg->entidad) !== '' && trim((string) $pepReg->puesto) !== '')
+                || trim((string) ($cliente->cargo_pep_cpe ?? '')) !== '';
+
+            $etiquetasIve = [];
+            if ($esPep) {
+                $etiquetasIve[] = 'PEP';
+            }
+            if ($esCpe) {
+                $etiquetasIve[] = 'CPE';
+            }
+            if ($tieneParentescoPep) {
+                $etiquetasIve[] = 'Parentesco PEP';
+            }
+            if ($tieneAsociadoPep) {
+                $etiquetasIve[] = 'Asociado PEP';
+            }
+
             return [
                 'id' => $cliente->id,
                 'codigo_cliente' => $cliente->codigo_cliente,
@@ -349,6 +383,12 @@ class CumplimientoService
                 'nivel_riesgo' => $riesgoKyc,
                 'porcentaje_completitud' => round(($puntos / 6) * 100),
                 'campos_faltantes' => $faltantes,
+                'es_pep' => $esPep,
+                'es_cpe' => $esCpe,
+                'tiene_parentesco_pep' => $tieneParentescoPep,
+                'tiene_asociado_pep' => $tieneAsociadoPep,
+                'detalle_pep_completo' => $detallePepCompleto,
+                'etiquetas_ive' => $etiquetasIve,
                 'fecha_registro' => $cliente->created_at?->format('Y-m-d H:i'),
             ];
         });

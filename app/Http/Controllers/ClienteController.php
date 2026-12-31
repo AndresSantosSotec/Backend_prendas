@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\Cliente;
+use App\Models\ClienteComplementoPep;
 use App\Models\ClienteReferencia;
 use App\Models\CreditoPrendario;
 use App\Http\Requests\StoreClienteRequest;
 use App\Http\Requests\UpdateClienteRequest;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Log;
@@ -18,13 +20,31 @@ use Illuminate\Validation\Rule;
 class ClienteController extends Controller
 {
     /**
+     * Relaciones seguras a cargar según tablas migradas (zero-downtime).
+     */
+    private function clienteWithRelations(bool $incluirSucursal = false): array
+    {
+        $relations = ['referencias'];
+        if (Schema::hasTable('cli_pep')) {
+            $relations[] = 'pep';
+        }
+        if (Schema::hasTable('cli_complementos_pep')) {
+            $relations[] = 'complementosPep';
+        }
+        if ($incluirSucursal) {
+            $relations[] = 'sucursalRelacion';
+        }
+        return $relations;
+    }
+
+    /**
      * Listar todos los clientes con paginación
      */
     public function index(Request $request): JsonResponse
     {
         try {
             $query = Cliente::query()
-                ->with('referencias')
+                ->with($this->clienteWithRelations())
                 ->withCount([
                 'creditosPrendarios as total_creditos',
                 'creditosPrendarios as activos_creditos' => function($q) {
@@ -227,7 +247,7 @@ class ClienteController extends Controller
      */
     public function show(string $id): JsonResponse
     {
-        $cliente = Cliente::with('referencias')
+        $cliente = Cliente::with($this->clienteWithRelations(true))
             ->where('id', $id)
             ->where('eliminado', false)
             ->first();
@@ -335,7 +355,7 @@ class ClienteController extends Controller
      */
     public function ficha(string $id): JsonResponse
     {
-        $cliente = Cliente::with('referencias')
+        $cliente = Cliente::with($this->clienteWithRelations(true))
             ->where('id', $id)
             ->where('eliminado', false)
             ->first();
@@ -398,7 +418,7 @@ class ClienteController extends Controller
     public function descargarFichaCliente(string $id)
     {
         try {
-            $cliente = Cliente::with('referencias')->findOrFail($id);
+            $cliente = Cliente::with($this->clienteWithRelations(true))->findOrFail($id);
 
             // Obtener todos los créditos del cliente (activos y archivados)
             $creditos = \App\Models\CreditoPrendario::where('cliente_id', $id)
@@ -456,25 +476,126 @@ class ClienteController extends Controller
     }
 
     /**
+     * Generar y descargar el FEIC del cliente en PDF
+     */
+    public function descargarFeicCliente(string $id)
+    {
+        try {
+            $cliente = Cliente::with($this->clienteWithRelations(true))
+                ->where('eliminado', false)
+                ->findOrFail($id);
+
+            $credito = $cliente->creditosPrendarios()
+                ->with('prendas')
+                ->orderByDesc('fecha_solicitud')
+                ->first();
+
+            $data = [
+                'cliente' => $cliente,
+                'credito' => $credito,
+                'fechaGeneracion' => now()->format('d/m/Y H:i:s'),
+            ];
+
+            $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.FEIC.feic', $data);
+            $pdf->setPaper('letter', 'portrait');
+
+            $nombreArchivo = 'FEIC_Cliente_' . ($cliente->codigo_cliente ?? $cliente->id) . '_' . date('Ymd') . '.pdf';
+
+            return $pdf->download($nombreArchivo);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            Log::error('Cliente no encontrado para FEIC PDF: ' . $id);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Cliente no encontrado',
+            ], 404);
+        } catch (\Exception $e) {
+            Log::error('Error al generar el FEIC del cliente PDF: ' . $e->getMessage(), [
+                'cliente_id' => $id,
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al generar el FEIC del cliente',
+                'error' => config('app.debug') ? $e->getMessage() : 'Error interno del servidor',
+            ], 500);
+        }
+    }
+
+    /**
      * Crear un nuevo cliente
      */
     public function store(StoreClienteRequest $request): JsonResponse
     {
         $data = $request->validated();
         $referencias = $data['referencias'] ?? [];
-        unset($data['referencias']);
+
+        $hasComplementosPep = array_key_exists('complementos_pep', $data) || array_key_exists('complemento_pep', $data);
+        $complementosPep = $data['complementos_pep'] ?? null;
+        if ($complementosPep === null && isset($data['complemento_pep'])) {
+            $complementosPep = [$data['complemento_pep']];
+        }
+
+        $entidad = $data['entidad'] ?? null;
+        $puesto = $data['puesto'] ?? null;
+        $paisEntidad = $data['paisEntidad'] ?? 'Guatemala';
+        $origen = $data['origen'] ?? null;
+        $hasDetallePep = trim((string) $entidad) !== '' || trim((string) $puesto) !== '';
+
+        unset(
+            $data['referencias'],
+            $data['complemento_pep'],
+            $data['complementos_pep'],
+            $data['entidad'],
+            $data['puesto'],
+            $data['paisEntidad'],
+            $data['origen']
+        );
+
+        $esPep = (bool) ($data['es_pep'] ?? false);
+        if ($esPep && empty($data['cargo_pep_cpe']) && $hasDetallePep) {
+            $resumenCargo = trim(implode(' - ', array_filter([trim((string) $puesto), trim((string) $entidad)])));
+            if ($resumenCargo !== '') {
+                $data['cargo_pep_cpe'] = mb_substr($resumenCargo, 0, 180);
+            }
+        }
 
         $data['estado'] = $data['estado'] ?? 'activo';
         $data['tipo_cliente'] = $data['tipo_cliente'] ?? 'regular';
         $data['eliminado'] = false;
 
-        $cliente = DB::transaction(function () use ($data, $referencias) {
+        $cliente = DB::transaction(function () use (
+            $data,
+            $referencias,
+            $esPep,
+            $hasDetallePep,
+            $entidad,
+            $puesto,
+            $paisEntidad,
+            $origen,
+            $hasComplementosPep,
+            $complementosPep
+        ) {
             // Procesar fotografía si es base64
             if (!empty($data['fotografia']) && str_starts_with($data['fotografia'], 'data:image')) {
                 $data['fotografia'] = $this->savePhotoFromBase64($data['fotografia']);
             }
 
             $cliente = Cliente::create($data);
+
+            if ($esPep && $hasDetallePep && Schema::hasTable('cli_pep')) {
+                $cliente->pep()->create([
+                    'entidad' => trim((string) ($entidad ?? '')),
+                    'puesto' => trim((string) ($puesto ?? '')),
+                    'paisEntidad' => trim((string) ($paisEntidad ?: 'Guatemala')),
+                    'origen' => $origen !== null ? trim((string) $origen) : null,
+                ]);
+            }
+
+            if ($hasComplementosPep && Schema::hasTable('cli_complementos_pep')) {
+                $this->sincronizarComplementosPep($cliente, $complementosPep ?? []);
+            }
 
             // Crear referencias si vienen en la petición
             foreach ($referencias as $ref) {
@@ -495,7 +616,7 @@ class ClienteController extends Controller
             return $cliente;
         });
 
-        $cliente->load('referencias');
+        $cliente->load($this->clienteWithRelations());
 
         return response()->json([
             'success' => true,
@@ -523,9 +644,59 @@ class ClienteController extends Controller
         $data = $request->validated();
         $tieneReferencias = array_key_exists('referencias', $data);
         $referencias = $data['referencias'] ?? [];
-        unset($data['referencias']);
 
-        DB::transaction(function () use ($cliente, $data, $tieneReferencias, $referencias) {
+        $hasEsPep = array_key_exists('es_pep', $data);
+        $hasDetallePep = array_key_exists('entidad', $data)
+            || array_key_exists('puesto', $data)
+            || array_key_exists('paisEntidad', $data)
+            || array_key_exists('origen', $data);
+
+        $entidad = $data['entidad'] ?? null;
+        $puesto = $data['puesto'] ?? null;
+        $paisEntidad = $data['paisEntidad'] ?? 'Guatemala';
+        $origen = $data['origen'] ?? null;
+
+        $hasComplementosPep = array_key_exists('complementos_pep', $data) || array_key_exists('complemento_pep', $data);
+        $complementosPep = $data['complementos_pep'] ?? null;
+        if ($complementosPep === null && array_key_exists('complemento_pep', $data) && is_array($data['complemento_pep'])) {
+            $complementosPep = [$data['complemento_pep']];
+        }
+
+        unset(
+            $data['referencias'],
+            $data['complemento_pep'],
+            $data['complementos_pep'],
+            $data['entidad'],
+            $data['puesto'],
+            $data['paisEntidad'],
+            $data['origen']
+        );
+
+        $esPepFinal = $hasEsPep ? (bool) $data['es_pep'] : (bool) $cliente->es_pep;
+        $tieneDatosPepNoVacios = trim((string) $entidad) !== '' || trim((string) $puesto) !== '';
+        if ($esPepFinal && empty($data['cargo_pep_cpe']) && empty($cliente->cargo_pep_cpe) && $tieneDatosPepNoVacios) {
+            $resumenCargo = trim(implode(' - ', array_filter([trim((string) $puesto), trim((string) $entidad)])));
+            if ($resumenCargo !== '') {
+                $data['cargo_pep_cpe'] = mb_substr($resumenCargo, 0, 180);
+            }
+        }
+
+        DB::transaction(function () use (
+            $cliente,
+            $data,
+            $tieneReferencias,
+            $referencias,
+            $hasEsPep,
+            $esPepFinal,
+            $hasDetallePep,
+            $tieneDatosPepNoVacios,
+            $entidad,
+            $puesto,
+            $paisEntidad,
+            $origen,
+            $hasComplementosPep,
+            $complementosPep
+        ) {
             // Procesar fotografía si es base64
             if (isset($data['fotografia']) && str_starts_with($data['fotografia'], 'data:image')) {
                 // Eliminar foto anterior si existe
@@ -536,6 +707,33 @@ class ClienteController extends Controller
             }
 
             $cliente->update($data);
+
+            if (Schema::hasTable('cli_pep')) {
+                if (!$esPepFinal && $hasEsPep) {
+                    $cliente->pep()->delete();
+                } elseif ($esPepFinal && $hasDetallePep && $tieneDatosPepNoVacios) {
+                    $pepExistente = $cliente->pep()->withTrashed()->first();
+                    $pepPayload = [
+                        'entidad' => trim((string) ($entidad ?? '')),
+                        'puesto' => trim((string) ($puesto ?? '')),
+                        'paisEntidad' => trim((string) ($paisEntidad ?: 'Guatemala')),
+                        'origen' => $origen !== null ? trim((string) $origen) : null,
+                    ];
+
+                    if ($pepExistente) {
+                        if ($pepExistente->trashed()) {
+                            $pepExistente->restore();
+                        }
+                        $pepExistente->update($pepPayload);
+                    } else {
+                        $cliente->pep()->create($pepPayload);
+                    }
+                }
+            }
+
+            if ($hasComplementosPep && Schema::hasTable('cli_complementos_pep')) {
+                $this->sincronizarComplementosPep($cliente, $complementosPep ?? []);
+            }
 
             // Si vienen referencias en la petición, reemplazarlas completamente
             if ($tieneReferencias) {
@@ -558,13 +756,70 @@ class ClienteController extends Controller
             }
         });
 
-        $cliente->load('referencias');
+        $cliente->load($this->clienteWithRelations());
 
         return response()->json([
             'success' => true,
             'message' => 'Cliente actualizado exitosamente',
             'data' => $this->formatCliente($cliente)
         ]);
+    }
+
+    /**
+     * Sincroniza los registros de parentesco/asociado PEP del cliente.
+     */
+    private function sincronizarComplementosPep(Cliente $cliente, array $complementosPep): void
+    {
+        $tiposGuardados = [];
+
+        foreach ($complementosPep as $complementoPep) {
+            if (!is_array($complementoPep) || empty($complementoPep['tipo'])) {
+                continue;
+            }
+
+            $tipo = $complementoPep['tipo'];
+            $tiposGuardados[] = $tipo;
+
+            $datosComplemento = [
+                'tipo' => $tipo,
+                'parentesco' => $complementoPep['parentesco'] ?? '',
+                'motivoAsociacion' => ($tipo === 'asociado')
+                    ? ($complementoPep['motivoAsociacion'] ?? $complementoPep['detalleOtro'] ?? '')
+                    : ($complementoPep['motivoAsociacion'] ?? ''),
+                'detalleOtro' => $complementoPep['detalleOtro'] ?? '',
+                'primerNombre' => $complementoPep['primerNombre'],
+                'segundoNombre' => $complementoPep['segundoNombre'] ?? null,
+                'otrosNombres' => $complementoPep['otrosNombres'] ?? null,
+                'primerApellido' => $complementoPep['primerApellido'],
+                'segundoApellido' => $complementoPep['segundoApellido'] ?? null,
+                'apellidoCasada' => $complementoPep['apellidoCasada'] ?? null,
+                'genero' => $complementoPep['genero'],
+                'condicion' => $complementoPep['condicion'],
+                'entidad' => $complementoPep['entidad'],
+                'puesto' => $complementoPep['puesto'],
+                'pais' => $complementoPep['pais'],
+                'estado' => $complementoPep['estado'] ?? 'activo',
+            ];
+
+            $complementoExistente = $cliente->complementosPep()
+                ->withTrashed()
+                ->where('tipo', $tipo)
+                ->latest('id')
+                ->first();
+
+            if ($complementoExistente) {
+                if ($complementoExistente->trashed()) {
+                    $complementoExistente->restore();
+                }
+                $complementoExistente->update($datosComplemento);
+            } else {
+                $cliente->complementosPep()->create($datosComplemento);
+            }
+        }
+
+        $cliente->complementosPep()
+            ->whereNotIn('tipo', $tiposGuardados ?: ['__ninguno__'])
+            ->delete();
     }
 
     /**
@@ -798,12 +1053,17 @@ class ClienteController extends Controller
             'estado' => $cliente->estado,
             'sucursal' => $cliente->sucursal,
             'tipoCliente' => $cliente->tipo_cliente,
-            'esPep' => (bool) ($cliente->es_pep ?? false),
+            'esPep' => (bool) ($cliente->es_pep || ($cliente->relationLoaded('pep') && $cliente->pep !== null)),
             'esCpe' => (bool) ($cliente->es_cpe ?? false),
+            'esCPE' => (bool) ($cliente->es_cpe ?? false),
             'cargoPepCpe' => $cliente->cargo_pep_cpe,
-            'es_pep' => (bool) ($cliente->es_pep ?? false),
+            'es_pep' => (bool) ($cliente->es_pep || ($cliente->relationLoaded('pep') && $cliente->pep !== null)),
             'es_cpe' => (bool) ($cliente->es_cpe ?? false),
             'cargo_pep_cpe' => $cliente->cargo_pep_cpe,
+            'entidad' => $cliente->relationLoaded('pep') ? $cliente->pep?->entidad : null,
+            'puesto' => $cliente->relationLoaded('pep') ? $cliente->pep?->puesto : null,
+            'paisEntidad' => $cliente->relationLoaded('pep') ? $cliente->pep?->paisEntidad : null,
+            'origen' => $cliente->relationLoaded('pep') ? $cliente->pep?->origen : null,
             'notas' => $cliente->notas,
             'eliminado' => $cliente->eliminado,
             'creadoEn' => $cliente->created_at->toISOString(),
@@ -820,6 +1080,29 @@ class ClienteController extends Controller
                         'nombre' => $ref->nombre,
                         'telefono' => $ref->telefono,
                         'relacion' => $ref->relacion,
+                    ];
+                })->values()->all()
+                : [],
+            'complementosPep' => ($cliente->relationLoaded('complementosPep') && $cliente->complementosPep)
+                ? $cliente->complementosPep->map(function (ClienteComplementoPep $complemento) {
+                    return [
+                        'id' => (string) $complemento->id,
+                        'tipo' => $complemento->tipo,
+                        'parentesco' => $complemento->parentesco,
+                        'motivoAsociacion' => $complemento->motivoAsociacion,
+                        'detalleOtro' => $complemento->detalleOtro,
+                        'primerNombre' => $complemento->primerNombre,
+                        'segundoNombre' => $complemento->segundoNombre,
+                        'otrosNombres' => $complemento->otrosNombres,
+                        'primerApellido' => $complemento->primerApellido,
+                        'segundoApellido' => $complemento->segundoApellido,
+                        'apellidoCasada' => $complemento->apellidoCasada,
+                        'genero' => $complemento->genero,
+                        'condicion' => $complemento->condicion,
+                        'entidad' => $complemento->entidad,
+                        'puesto' => $complemento->puesto,
+                        'pais' => $complemento->pais,
+                        'estado' => $complemento->estado,
                     ];
                 })->values()->all()
                 : [],

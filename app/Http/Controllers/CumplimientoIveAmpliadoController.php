@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Cliente;
 use App\Models\Cumplimiento\CumplimientoRtsEvidencia;
 use App\Models\TbDoc;
 use App\Services\Cumplimiento\CumplimientoIveAmpliadoService;
@@ -9,6 +10,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 
@@ -185,14 +187,15 @@ class CumplimientoIveAmpliadoController extends BaseReporteController
             return response()->json(array_merge(['success' => true], $res));
         }
 
-        $headers = ['Nombre Completo', 'DPI', 'NIT', 'Teléfono', 'Clasificación', 'Cargo / Función', 'Sucursal', 'No. Créditos', 'Monto Acumulado'];
+        $headers = ['Nombre Completo', 'DPI', 'NIT', 'Clasificación', 'Cargo / Función', 'Entidad / Vínculo PEP', 'Origen Riqueza', 'Sucursal', 'No. Créditos', 'Monto Acumulado'];
         $rows = array_map(fn ($f) => [
             $f['nombre_completo'],
             $f['dpi'],
             $f['nit'],
-            $f['telefono'],
             $f['clasificacion'],
             $f['cargo_pep_cpe'],
+            trim(implode(' | ', array_filter([$f['entidad_pep'] ?? '', $f['vinculos_pep'] ?? '']))),
+            $f['origen_riqueza'] ?? '',
             $f['sucursal'],
             $f['total_creditos'],
             $formato === 'pdf' ? 'Q ' . number_format($f['monto_acumulado'], 2) : (float) $f['monto_acumulado'],
@@ -201,18 +204,19 @@ class CumplimientoIveAmpliadoController extends BaseReporteController
         if ($formato === 'pdf') {
             return $this->renderPdfInstitucional(
                 $request,
-                'Reporte IVE de Clientes PEP y CPE',
-                'Personas Expuestas Políticamente y Contratistas/Proveedores del Estado',
+                'Reporte IVE de Clientes PEP, CPE y Vinculados',
+                'Personas Expuestas Políticamente, Contratistas del Estado y Vínculos PEP',
                 [
                     'Total' => $res['totales']['total'],
                     'PEP' => $res['totales']['pep'],
                     'CPE' => $res['totales']['cpe'],
+                    'Vinculados PEP' => $res['totales']['vinculados_pep'] ?? 0,
                     'Monto Acumulado' => 'Q ' . number_format($res['totales']['monto_total'], 2),
                 ],
                 $headers,
                 $rows,
                 'ive-pep-cpe-' . now()->format('Y-m-d') . '.pdf',
-                [7, 8],
+                [8, 9],
                 [],
                 'landscape',
                 ['Oficial de Cumplimiento']
@@ -222,17 +226,59 @@ class CumplimientoIveAmpliadoController extends BaseReporteController
         return $this->descargarExcelInstitucional(
             $request,
             'PEP y CPE IVE',
-            'Reporte IVE de Clientes PEP y CPE',
+            'Reporte IVE de Clientes PEP, CPE y Vinculados',
             'Corte al ' . now()->format('d/m/Y'),
-            ['Total' => $res['totales']['total'], 'PEP' => $res['totales']['pep'], 'CPE' => $res['totales']['cpe']],
+            [
+                'Total' => $res['totales']['total'],
+                'PEP' => $res['totales']['pep'],
+                'CPE' => $res['totales']['cpe'],
+                'Vinculados PEP' => $res['totales']['vinculados_pep'] ?? 0,
+            ],
             $headers,
             $rows,
             [],
             'IVE_PEP_CPE_' . now()->format('Y-m-d') . '.xlsx',
-            [8],
+            [9],
             [],
-            [1, 2, 3]
+            [1, 2]
         );
+    }
+
+    /**
+     * Genera la Ficha FEIC del cliente en PDF desde Cumplimiento IVE.
+     * GET /api/v1/cumplimiento/clientes/{id}/feic/pdf
+     */
+    public function feicClientePdf(Request $request, int $id)
+    {
+        if ($denied = $this->authorizeIve($request, 'ver')) {
+            return $denied;
+        }
+
+        $relations = ['referencias', 'sucursalRelacion'];
+        if (Schema::hasTable('cli_pep')) {
+            $relations[] = 'pep';
+        }
+        if (Schema::hasTable('cli_complementos_pep')) {
+            $relations[] = 'complementosPep';
+        }
+
+        $cliente = Cliente::with($relations)
+            ->where('eliminado', false)
+            ->findOrFail($id);
+
+        $credito = $cliente->creditosPrendarios()
+            ->with('prendas')
+            ->orderByDesc('fecha_solicitud')
+            ->first();
+
+        $pdf = Pdf::loadView('pdf.FEIC.feic', [
+            'cliente' => $cliente,
+            'credito' => $credito,
+            'fechaGeneracion' => now()->format('d/m/Y H:i:s'),
+        ])->setPaper('letter', 'portrait');
+
+        $fileName = 'FEIC_Cliente_' . ($cliente->codigo_cliente ?? $cliente->id) . '_' . now()->format('Ymd') . '.pdf';
+        return $request->boolean('inline') ? $pdf->stream($fileName) : $pdf->download($fileName);
     }
 
     // ==================== 7.3 EXPEDIENTE RTS ====================
